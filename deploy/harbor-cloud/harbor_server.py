@@ -54,7 +54,7 @@ APP = "memory-harbor-lan"
 #      不动格子、不算 accepted）；不存在的 id 只允许署自己的名。
 #   ② 对账：cells 按活笔记一致化（reconcile_cells）、/pull?since=0 明确 full:true、
 #      新增 /state 一次取全量快照（notes + cells + members + points + seq）。
-VERSION = "15"
+VERSION = "14"
 MAX_BODY = 4 * 1024 * 1024      # 一次 push 最多 4MB（几千条心事绰绰有余）
 MAX_CITY = 64
 MAX_NAME = 32
@@ -2446,7 +2446,6 @@ class HarborHandler(BaseHTTPRequestHandler):
             # 还没人 join 过这座城：空城也是合法的（客户端先 pull 后 join 不会报错）
             return self._send(200, {"ok": True, "since": 0, "notes": [], "cells": [],
                                     "chat": [], "likes": [], "comments": [], "gifts": [],
-                                    "gifts_all": [],
                                     "reactions": [], "mentions": [], "titles": {},
                                     "more": False, "online": [], "members": [],
                                     "points": 0, "avatars": {}, "full": True})
@@ -2522,14 +2521,6 @@ class HarborHandler(BaseHTTPRequestHandler):
                          "SELECT id, from_n, to_n, decor, ts FROM decor_gifts "
                          "WHERE city = ? AND to_n = ? AND claimed = 0 "
                          "ORDER BY ts ASC, id ASC LIMIT 100", (cid, name))]
-        # v15：整座城「送出的装饰」清单（含已领取的；不只看"给我的未领礼物"）——
-        # 客户端在共建港湾里按 id 确定性地把它们摆进城里，送礼的 / 收礼的 / 其他成员都看得到。
-        gifts_all = [{"id": int(r["id"]), "from": r["from_n"], "to": r["to_n"],
-                      "decor": r["decor"], "ts": int(r["ts"] or 0),
-                      "claimed": int(r["claimed"] or 0)}
-                     for r in conn.execute(
-                         "SELECT id, from_n, to_n, decor, ts, claimed FROM decor_gifts "
-                         "WHERE city = ? ORDER BY ts ASC, id ASC LIMIT 300", (cid,))]
         # v13：表情回应（按 note+emoji 汇总，带 mine 标记自己点没点）
         mine = set()
         if name:
@@ -2559,7 +2550,6 @@ class HarborHandler(BaseHTTPRequestHandler):
             "likes": likes,
             "comments": comments,
             "gifts": gifts,
-            "gifts_all": gifts_all,
             "reactions": reactions,
             "mentions": mentions,
             "titles": titles_for(conn, cid),

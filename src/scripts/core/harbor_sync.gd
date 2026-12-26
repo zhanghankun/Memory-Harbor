@@ -81,9 +81,6 @@ signal comment_sent(comment: Dictionary)
 signal gift_arrived(gifts: Array)
 ## 送出装饰成功
 signal gift_sent(to_name: String, decor: String, ok: bool)
-## v19：整座城「送出的装饰」清单（含已领取的；随每次 pull 全量下发）：
-## [{id, from, to, decor, ts, claimed}] —— 共建港湾里双方 / 所有成员都按它把礼物摆出来
-signal city_gifts_arrived(gifts: Array)
 ## v13：整城的表情回应（随 pull 下发，全量替换）：[{note, emoji, count, mine}]
 signal reactions_arrived(reactions: Array)
 ## 表情回应成功：最新回应数
@@ -673,9 +670,6 @@ func _apply(kind: String, d: Dictionary, job: Dictionary = {}) -> void:
 			var gs: Variant = d.get("gifts", [])
 			if typeof(gs) == TYPE_ARRAY and not (gs as Array).is_empty():
 				gift_arrived.emit(gs)
-			# v19：整城的送礼清单（旧服务器没这个字段 → 空数组，客户端不显示礼物装饰）
-			var gsa: Variant = d.get("gifts_all", [])
-			city_gifts_arrived.emit(gsa if typeof(gsa) == TYPE_ARRAY else [])
 			pulled.emit(_since, notes.size(), cells.size())
 		"push":
 			_since = int(d.get("since", _since))

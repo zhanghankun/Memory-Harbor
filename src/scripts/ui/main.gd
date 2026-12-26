@@ -5902,11 +5902,19 @@ func _giftdisplaytest() -> void:
 	_load_page_into_city()
 	_rebuild(NO_GRID)
 
-	var gifts := [
-		{"id": 1, "from": "送礼测试甲", "to": "收礼测试乙", "decor": "windmill", "ts": 100},
-		{"id": 2, "from": "收礼测试乙", "to": "送礼测试甲", "decor": "ferris", "ts": 200},
-	]
-	_on_sync_city_gifts(gifts)
+	# 送装饰 = 一条全城广播的聊天消息（kind=decor，text=装饰 id）—— 所有成员都收得到
+	var sv_chat: Array = _chat_msgs.duplicate(true)
+	var sv_chat_ids: Dictionary = _chat_ids.duplicate(true)
+	var sv_chat_unread: int = _chat_unread
+	_chat_msgs = []
+	_chat_ids = {}
+	_chat_unread = 0
+	_on_chat_msg({"id": 1, "by": "送礼测试甲", "to": "收礼测试乙", "kind": "decor",
+		"text": "windmill", "ts": 100})
+	_on_chat_msg({"id": 2, "by": "收礼测试乙", "to": "送礼测试甲", "kind": "decor",
+		"text": "ferris", "ts": 200})
+	if _city_gifts.size() != 2:
+		bad.append("decor 广播没进礼物清单 n=%d" % _city_gifts.size())
 	var cells1: Dictionary = _city_gift_cells()
 	if cells1.size() != 2:
 		bad.append("礼物格位数=%d(要 2)" % cells1.size())
@@ -5940,6 +5948,9 @@ func _giftdisplaytest() -> void:
 		bad.append("收礼又本地塞了一件 windmill=%d(原 %d)" % [community.decor_count("windmill"), sv_gcount])
 
 	# 还原
+	_chat_msgs = sv_chat
+	_chat_ids = sv_chat_ids
+	_chat_unread = sv_chat_unread
 	_notes = sv_notes
 	_city_gifts = sv_gifts
 	_city_gifts_sig = sv_sig
@@ -23163,8 +23174,6 @@ func _ensure_sync_node() -> void:
 		_sync_node.connect("gift_arrived", _on_sync_gift_arrived)
 	if _sync_node.has_signal("gift_sent"):
 		_sync_node.connect("gift_sent", _on_sync_gift_sent)
-	if _sync_node.has_signal("city_gifts_arrived"):
-		_sync_node.connect("city_gifts_arrived", _on_sync_city_gifts)
 	if _sync_node.has_signal("reactions_arrived"):
 		_sync_node.connect("reactions_arrived", _on_sync_reactions)
 	if _sync_node.has_signal("reaction_sent"):
@@ -24977,8 +24986,28 @@ func _on_sync_gift_sent(_to_name: String, _decor: String, _ok: bool) -> void:
 	pass
 
 
-## v19：整座城的送礼清单随 pull 回来（含已领取的）→ 共建港湾的纸面上把礼物摆出来，
-## 送礼 / 收礼 / 其他成员都看得到（以前只有收礼人本地能看见，送礼的人那边什么都没有）
+## v19：送给好友的装饰怎么让"双方都可见"：沿用现有的 /chat 通道（kind="decor"，
+## text = 装饰 id，to = 收礼人）。聊天消息本来就全城广播、随 /pull 下发 ——
+## 不需要服务器升级（v14 也会原样存下并带回）。所有成员在共建港湾的纸面上看到同一件
+## 礼物（格位按消息 id 确定性算，见 _city_gift_cells），Chrome 断线重进重新拉聊天也在。
+func _refresh_city_gifts_from_chat() -> void:
+	var gifts: Array = []
+	for raw in _chat_msgs:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var msg: Dictionary = raw
+		if str(msg.get("kind", "")) != "decor":
+			continue
+		var decor := str(msg.get("text", "")).strip_edges()
+		if decor.is_empty() or not Decor.known(decor):
+			continue
+		gifts.append({"id": int(msg.get("id", 0)), "from": str(msg.get("by", "")),
+			"to": str(msg.get("to", "")), "decor": decor, "ts": int(msg.get("ts", 0))})
+	_on_sync_city_gifts(gifts)
+
+
+## v19：整城的送礼清单（来源见 _refresh_city_gifts_from_chat）→ 共建港湾的纸面上把礼物
+## 摆出来，送礼 / 收礼 / 其他成员都看得到（以前只有收礼人本地能看见，送礼的人那边什么都没有）
 func _on_sync_city_gifts(gifts: Array) -> void:
 	var norm: Array = []
 	for g in gifts:
@@ -25167,7 +25196,10 @@ func _gift_send_decor(id: String, to: String) -> void:
 	_set_hint("")
 	_shop_panel.visible = false
 	_sync_node.send_decor_gift(to, id)
-	_toast("把「%s」送给 %s 了 —— 对方会收到提醒" % [Decor.display_name(id), to])
+	# v19：同时发一条全城广播（kind=decor）—— 所有成员据此在共建港湾里把这件礼物摆出来，
+	# 送礼的 / 收礼的 / 其他成员都看得到（见 _refresh_city_gifts_from_chat）
+	_sync_node.send_chat(id, "decor", to)
+	_toast("把「%s」送给 %s 了 —— 已经摆在共建港湾里，双方都看得到" % [Decor.display_name(id), to])
 	_update_status()
 
 
@@ -27045,6 +27077,9 @@ func _on_chat_msg(msg: Dictionary) -> void:
 	_chat_msgs.append(msg)
 	while _chat_msgs.size() > 240:
 		_chat_msgs.pop_front()
+	# v19：送装饰的全城广播（kind=decor）→ 共建港湾纸面上把礼物摆出来（双方 / 全员可见）
+	if str(msg.get("kind", "")) == "decor":
+		_refresh_city_gifts_from_chat()
 	var me := ACCOUNT.current
 	var mine := str(msg.get("by", "")) == me
 	var kind := str(msg.get("kind", "chat"))
@@ -27178,6 +27213,22 @@ func _chat_rebuild() -> void:
 			lc.add_theme_color_override("font_color",
 				Color(0.20, 0.28, 0.38) if mine else Color(0.62, 0.30, 0.16))
 			_chat_list.add_child(lc)
+			continue
+		# v19：送给好友的装饰（全城广播；纸面上会摆出来）
+		if kind == "decor":
+			var ld := Label.new()
+			var dn := Decor.display_name(text) if Decor.known(text) else text
+			if mine:
+				ld.text = "你送给 %s 的「%s」已经摆在共建港湾里" % [to, dn]
+			elif to == me:
+				ld.text = "🎁 %s 送你的「%s」已经摆在共建港湾里" % [by, dn]
+			else:
+				ld.text = "%s 送给 %s 的「%s」已经摆在共建港湾里" % [by, to, dn]
+			ld.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			ld.add_theme_font_size_override("font_size", 13)
+			ld.add_theme_color_override("font_color",
+				Color(0.20, 0.28, 0.38) if mine else Color(0.62, 0.30, 0.16))
+			_chat_list.add_child(ld)
 			continue
 		# 礼物盒 / 花束
 		var flower := kind == "flower"

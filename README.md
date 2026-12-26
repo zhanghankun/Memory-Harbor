@@ -47,6 +47,7 @@
 - 12-25 · 共建港湾非发起人聊天修复：成员没连上时自动重连 + 攒句连上即发、探测不再白等回环、发起人误判与全量拉取最旧 200 条聊天（v18）
 - 12-25 · 扫码体验点「落成一栋房子」卡死修复：竖屏画幅改按浏览器视口宽度判定（键盘弹出/重载不再切回 KEEP）、引导卡片每帧兜底避让目标（v18b / 1.0.4）
 - 12-25 下午 · 新手教程后半段接不上修复：教程进度改存账号级文件（进共建港湾不再从 1/10 重开、回私人港湾能弹最后细则/欢迎页）、参观第 7 步「下一条」不再被聊天面板吃掉（v18c / 1.0.5）
+- 12-26 · 送好友的装饰摆进共建港湾（聊天 kind=decor 全城广播 + 确定性落格，双方/全员可见）、书角与笔记本卡片的他人留言/更新红点、权属方案 A（NOTICE / THIRD-PARTY-NOTICES / git 初始提交）（v19 / 1.0.6）
 - 工具箱：怎么跑、怎么测、怎么出图
 - 文档地图
 
@@ -360,6 +361,14 @@ godot --path src -- --demo --nocele --perftest=6
 - **验收**：新增 `--tutpersisttest ok []`（私人 5 → 进共建 6 → 推进 10 → 回私人 11；不继承别人槽教程字段）；`--coachtest / --tourtest / --welcometest / --roadshow --roadshowtest` 全部 ok；无头 Edge 393×852 用最终 `pack-202612251609.pck` 全程点击走通：选择页 → 私人港湾 → 十步 → 去共建港湾（点纸条 / 共建 / 新建 / 建好 / 进去）→ 进共建城接上 6/8 聊天 → 7/8 花束礼物「下一条」→ 8/8 书本 → 9 示例笔记 → ♡赞 → 回私人港湾弹「港湾使用说明」→「知道了」→ 欢迎页「开始建造港湾」→ 正常游戏（今天的小事浮出）。
 - **版本与交付**：Android `versionCode 5→6 / versionName 1.0.4→1.0.5`、Windows `1.0.5.0`；`dist-user/记忆港湾-手机版.apk`、`dist-user/记忆港湾-电脑版.exe`、`dist-user/web/`（`pack-202612251609.pck`）已重新发布到 `https://memory-harbor-user.app.workbuddy.host/?sharecode=QUKGI24RJI`（线上已核对 `mainPack=pack-202612251609.pck`、`virtualKeyboard:true`，包体与本地逐字节一致）；桌面 `记忆港湾-用户版-手机版.apk` / `记忆港湾-用户版-电脑版.exe` / 二维码 / `记忆港湾-用户版/` 内已同步（哈希一致）。详见 `docs/cloud-social-and-xmas-v18c.md`。
 
+## 12-26 · 共建港湾礼物装饰双方可见、书本与卡片红点（v19 / 1.0.6）
+
+- **送好友的装饰摆进共建港湾（双方可见）**：以前 `_gift_send_decor` 只调 `/gift`，收礼人在自己本地 `community.decor` 收下 —— 每台设备各一份，送礼的人和其他成员都看不到。现在发送端同时发一条聊天广播 `send_chat(decor_id, "decor", to)`（沿用 v14 已有的 `/chat`，**无需升级服务端**）；所有人收到 `kind=="decor"` 后汇总成 `_city_gifts`，在共建港湾第 1 张纸上按 `hash(消息id, 装饰)` 确定性落格（避开湖 / 心事格 / 已摆的礼物；双方算出来同一格），只在 `Decor.build` 时临时塞进 `city.decors` 建完即摘（不进本地存档、点装饰拆不掉别人的礼物）；`_receive_decor_gift` 不再往自己镇上塞，只提醒 + 庆祝，toast 改为「已经摆在共建港湾里，双方都看得到」；聊天抽屉里多一行「你送给 X 的「风车」已经摆在共建港湾里」。
+- **书角红点 + 卡片红点**：新增账号级 `notebook_seen.json`（按城代号存 `notes_sig / cmax / cards`）。别人的心事内容指纹变了（新增/改字/改色/搬家）或别人有新留言 → 左下角书本按钮右上角亮红点；打开书页消掉书角红点，但对应卡片保留小红点 `UnseenCommentDot`，直到点开那条详情才消。首次进一座城先取基线（老历史不亮）；自己的更新/留言不算；书页开着时同步到新留言会自动记成已看并重画卡片。
+- **权属方案 A**：根目录新增 `NOTICE`、`THIRD-PARTY-NOTICES.md`、`src/assets/fonts/LICENSE-LXGWWenKai.txt`；所有 GDScript / 服务端脚本 / 构建脚本顶部加版权声明；README 标题下加版权提醒；新增 `.gitignore` 并 `git init` 提交（初始提交 `8040516`，作者 张翰堃；排除构建产物、SDK、服务端 DB 与口令）。
+- **验收**：`--giftdisplaytest ok []`（`decor` 广播→礼物清单→确定性格位→装饰节点真的画出来→不污染本地装饰→避让心事格→收礼不再本地加一件）；`--bookbadgetest ok []`（首进基线、他人留言、打开书页、点开详情、自己留言不算、他人新增心事、读档后已看状态保留）；`--booktest`、`--coachtest`、`--tourtest`、`--welcometest`、`--tutpersisttest`、`--roadshow --roadshowtest`、`--chattest` 全过。
+- **版本与交付**：Android `versionCode 6→7 / versionName 1.0.5→1.0.6`、Windows `1.0.6.0`；`dist-user/web/`（`pack-202612260950.pck`）已重新发布到 `https://memory-harbor-user.app.workbuddy.host/?sharecode=QUKGI24RJI`（线上已核对 `mainPack=pack-202612260950.pck`、`virtualKeyboard:true`，包体与本地逐字节一致）；桌面已同步 1.0.6 的 APK / EXE / 二维码。服务端保持 v14（装饰广播走聊天，无需服务端改动）。详见 `docs/cloud-social-and-xmas-v19.md`。
+
 ## 工具箱：怎么跑、怎么测、怎么出图
 
 ```bash
@@ -405,6 +414,7 @@ bash tools/build_all.sh
 | `docs/cloud-social-and-xmas-v18.md` | 12-25：共建港湾非发起人聊天修复（自动重连 + 攒句连上即发 + 回环探测瘦身 + 发起人误判 + 全量拉取最近 200 条聊天） |
 | `docs/cloud-social-and-xmas-v18b.md` | 12-25：扫码体验点「落成一栋房子」卡死修复（竖屏画幅按视口宽度判定 + 引导卡片每帧避让），1.0.4 / versionCode 5 |
 | `docs/cloud-social-and-xmas-v18c.md` | 12-25 下午：新手教程后半段接不上修复（教程进度改账号级教程进度文件 + 参观第 7 步气泡提到兄弟队列最后 + 首进别人城不继承教程字段 + 访客号重名重试），1.0.5 / versionCode 6 |
+| `docs/cloud-social-and-xmas-v19.md` | 12-26：送好友的装饰摆进共建港湾（双方可见）、书角与笔记本卡片新留言红点、权属方案 A（NOTICE / 第三方许可 / git 初始提交），1.0.6 / versionCode 7 |
 | `docs/architecture/android-adaptation.md` / `web-adaptation.md` | 手机与网页适配 |
 | `docs/architecture/crash-triage.md` | 安卓闪退排查手册与三层埋点 |
 | `docs/performance.md` | 性能体检方法、合批与各项优化的前后数据 |

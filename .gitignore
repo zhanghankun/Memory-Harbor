@@ -1,0 +1,34 @@
+# ---- 构建产物 / 大二进制（不进版本库） ----
+/dist/*
+!/dist/preview/
+/dist-user/
+/dist-demo/
+/server/
+/src/android/
+/src/.godot/
+/src/_legacy/
+/src/export_presets.cfg.bak*
+/src/probe_stairs.*
+/src/probe_weather.*
+/tools/sdk/
+/tools/_edgeprof*/
+/tools/__pycache__/
+__pycache__/
+*.pyc
+*.log
+*.pck
+*.apk
+*.exe
+*.prev
+*.moved
+*.bak*
+*.tmp
+/D
+/_*
+/tools/_*
+
+# ---- 服务端数据与口令（绝不进版本库） ----
+deploy/harbor-cloud/harbor.db*
+deploy/harbor-cloud/token.txt
+deploy/harbor-cloud/admin_key.txt
+deploy/harbor-cloud/__pycache__/

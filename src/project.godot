@@ -1,0 +1,45 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+
+config_version=5
+
+[application]
+
+config/name="Memory Harbor"
+config/description="记忆港湾 —— 文字成屋（阶段一原型）"
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.7")
+config/icon="res://icon.svg"
+
+[autoload]
+
+; TraceLog 放最前面：引擎/脚本的报错从最早的加载期就开始落盘（user://trace.log）。
+; 它只写文件、不碰任何游戏状态；引擎没有 OS.add_logger 时安静降级。
+TraceLog="*res://scripts/core/trace_log.gd"
+Music="*res://scripts/core/music.gd"
+
+[display]
+
+window/size/viewport_width=720
+window/size/viewport_height=1080
+window/stretch/mode="canvas_items"
+; 保持 keep：桌面（2:3 窗口/全屏）与以前完全一致，不留任何回退风险。
+; 手机是 20:9 长屏，keep 会上下留黑边、画面被压窄 —— 那个分支在 main.gd
+; 的 _ready() 里运行时切成 EXPAND（见 _use_mobile_stretch()）。
+window/stretch/aspect="keep"
+; 手机端强制竖屏（0=横屏 1=竖屏 5=竖屏可翻转）。Godot 导出时会据此改写
+; AndroidManifest 的 screenOrientation，所以这里必须与清单一致。
+window/handheld/orientation=1
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.909804, 0.941176, 0.92549, 1)
+anti_aliasing/quality/msaa_3d=2
+; 平行光阴影贴图：默认 4096 对这张小沙盘太大（gl_compatibility + 核显上很吃填充）；
+; 2048 仍能盖住整座镇子，纸上画风里几乎看不出差别
+lights_and_shadows/directional_shadow/size=2048
+lights_and_shadows/directional_shadow/size.mobile=1024
+textures/vram_compression/import_etc2_astc=true

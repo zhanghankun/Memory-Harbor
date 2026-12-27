@@ -37,6 +37,14 @@ signal created(code: String, harbor_name: String)
 ## 查到一座城：info 是服务端原样返回的字段
 ##（code / name / members / notes / cells / created / last）
 signal harbor_found(info: Dictionary)
+## v15：共建港湾搜索引擎 —— 按港湾名称 / 成员昵称 / 代号搜出来的城（只带概况）
+signal search_arrived(harbors: Array, query: String)
+signal search_failed(msg: String)
+## v15：登录使用应用上报成功（服务器回「现在一共有多少座私人港湾」）
+signal visit_done(private_total: int)
+## v20：年报里的「3D 城」分享 —— 服务器存好快照后回一个好友能打开旋转观赏的链接
+signal showcase_done(id: String, url: String)
+signal showcase_failed(msg: String)
 ## 拉到一条别人的心事（每条各发一次，省得调用方再拆数组）
 signal note_arrived(note: Dictionary)
 ## v10 全量对账：一次 pull(0, true) 回来的整份快照（notes + cells 一起交出来）。
@@ -115,6 +123,8 @@ var _http: HTTPRequest = null
 var _queue: Array = []
 var _current: Dictionary = {}
 var _busy := false
+## v20：这一条是什么时候发出去的（看门狗用：手机切后台 / 切网时请求可能永远等不到回音）
+var _busy_since_ms := 0
 
 const TOKEN_FILE := "user://sync_token.txt"
 ## 云端共建服务器的默认访问口令（2026-12-22 起内置，和 DEFAULT_CLOUD_URL 配套）：
@@ -278,6 +288,46 @@ func harbor_info(code: String) -> void:
 		_fail("先填港湾代号（6 位大写字母/数字）")
 		return
 	_enqueue(HTTPClient.METHOD_GET, "/harbor?code=" + _esc(c), null, "harbor", c)
+
+
+## v15：共建港湾搜索引擎。按港湾名称 / 成员昵称 / 代号找城。
+## 成功 → search_arrived(harbors, query)；失败 → search_failed(msg)。不触发重连（只是查一下）。
+func search_harbors(text: String) -> void:
+	var qq := text.strip_edges()
+	if qq.is_empty():
+		search_arrived.emit([], "")
+		return
+	_enqueue(HTTPClient.METHOD_GET, "/search?q=" + _esc(qq), null, "search", "", {"q": qq})
+
+
+## v15：登录使用应用上报 —— 只要登录使用过应用，就算一位用户 / 一座私人港湾。
+## 成功 → visit_done(总数)；失败静默（不影响游戏）。
+func visit(who: String, notes_count: int = 0, platform: String = "", version: String = "") -> void:
+	var nm := who.strip_edges()
+	if nm.is_empty():
+		return
+	_enqueue(HTTPClient.METHOD_POST, "/visit",
+		{"name": nm, "platform": q_safe(platform), "version": q_safe(version),
+		 "notes": maxi(0, notes_count)},
+		"visit")
+
+
+## v20：把年报里的 3D 城快照传到服务器，换一个好友能打开、拖动旋转观赏的链接。
+## payload = {name, city, year, notes:[{x,z,m,p}]}。成功 → showcase_done(id, url)；
+## 失败 → showcase_failed(msg)。不触发重连（只是分享一下）。
+func publish_showcase(payload: Dictionary) -> void:
+	_enqueue(HTTPClient.METHOD_POST, "/showcase", payload, "showcase")
+
+
+## 只留 ASCII 可见字符、截短 —— 平台名 / 版本号这类小字段用
+static func q_safe(v: String) -> String:
+	var out := ""
+	for ch in v.strip_edges():
+		if ch.unicode_at(0) >= 32 and ch.unicode_at(0) < 127:
+			out += ch
+		if out.length() >= 24:
+			break
+	return out
 
 
 # ---------------------------------------------------------------------------
@@ -550,17 +600,57 @@ func _pump() -> void:
 	var headers := PackedStringArray(["Content-Type: application/json; charset=utf-8"])
 	_current = job
 	_busy = true
+	_busy_since_ms = Time.get_ticks_msec()
 	var err: int = _http.request(base_url + _with_token(str(job["path"])), headers,
 		int(job["method"]), body_text)
 	if err != OK:
 		_busy = false
+		_busy_since_ms = 0
 		_current = {}
 		_fail_job(job, "请求发不出去：%s" % _err_text(err))
 		_pump()
 
 
-func _on_request_done(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+## v20：手机切后台 / 切网时，正在等的那条请求可能永远等不到 request_completed ——
+## 以前 _busy 就卡死在 true，之后所有 pull / push / chat 全排在后面发不出去，
+## 只能杀掉应用重开。这里给它一个看门狗：超时（默认 19 秒 > 15 秒 HTTP 超时）就换掉这个
+## 连接节点、清掉积压的过期请求，并把当前这条当成失败报上去（上层会安排自动重连）。
+func watchdog(max_ms: int = 19000) -> void:
+	if not _busy or _busy_since_ms <= 0:
+		return
+	if Time.get_ticks_msec() - _busy_since_ms <= max_ms:
+		return
+	print("SYNC 网络看门狗：请求卡了超过 %d ms，换新连接重来" % max_ms)
+	_hard_reset("连接超时（已自动换新连接重试）")
+
+
+## v20：切回前台 —— 挂着的旧请求一律作废（旧 socket 多半已经死了），让上层马上重连。
+func on_resume() -> void:
+	if _busy:
+		print("SYNC 切回前台：清掉挂着的旧连接")
+		_hard_reset("切回前台后旧连接失效，正在重连")
+
+
+func _hard_reset(reason: String) -> void:
+	var job := _current
 	_busy = false
+	_busy_since_ms = 0
+	_current = {}
+	# 积压的请求都是旧网络下的过期活：全丢，让重连后重新来
+	_queue.clear()
+	if _http != null:
+		if is_instance_valid(_http):
+			_http.queue_free()
+		_http = null
+	if not job.is_empty():
+		_fail_job(job, reason)
+
+
+func _on_request_done(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if _current.is_empty():
+		return   # 已经被 _hard_reset 作废的旧连接回音
+	_busy = false
+	_busy_since_ms = 0
 	var job: Dictionary = _current
 	_current = {}
 
@@ -627,6 +717,12 @@ func _apply(kind: String, d: Dictionary, job: Dictionary = {}) -> void:
 			created.emit(new_code, str(d.get("name", "")))
 		"harbor":
 			harbor_found.emit(d)
+		"search":
+			search_arrived.emit(d.get("harbors", []), str(d.get("q", job.get("q", ""))))
+		"visit":
+			visit_done.emit(int(d.get("private_total", 0)))
+		"showcase":
+			showcase_done.emit(str(d.get("id", "")), str(d.get("url", "")))
 		"join":
 			_since = int(d.get("since", _since))
 			joined.emit(_since, d.get("members", []))
@@ -731,9 +827,22 @@ func _fail_job(job: Dictionary, msg: String) -> void:
 		push_warning("[HarborSync] " + msg)
 		weekly_failed.emit(msg)
 		return
-	if k == "react" or k == "mention_ack" or k == "like" or k == "comment":
+	if k == "react" or k == "mention_ack" or k == "like" or k == "comment" \
+			or k == "visit":
 		last_error = msg
 		push_warning("[HarborSync] " + msg)
+		if k == "visit":
+			visit_done.emit(-1)
+		return
+	if k == "search":
+		last_error = msg
+		push_warning("[HarborSync] " + msg)
+		search_failed.emit(msg)
+		return
+	if k == "showcase":
+		last_error = msg
+		push_warning("[HarborSync] " + msg)
+		showcase_failed.emit(msg)
 		return
 	_fail(msg)
 

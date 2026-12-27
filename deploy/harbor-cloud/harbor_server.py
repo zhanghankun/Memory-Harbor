@@ -39,6 +39,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 APP = "memory-harbor-lan"
+# v15（12-26）：看板新增「私人港湾」口径（只要登录使用应用就算一位用户 / 一座私人港湾，POST /visit 上报，
+#   app_users 表）；新增 GET /search?q= —— 按港湾名称 / 成员昵称 / 代号搜城（共建港湾的搜索引擎）；
+#   云备份支持把该账号能进的共建港湾数据一起打包（/acct/backup 只是透传，体积上限 MAX_BODY 4MB）；
+#   看板 / stats.json 增加 private 序列与 private_harbors 汇总；年报 3D 城分享（POST /showcase 存一份城市快照，
+#   GET /s?id= 给好友一个能拖动旋转的 3D 观赏页，免口令、只读）。
 # v14（12-24）：看板增加近 14 天每日新增用户 / 每日写入笔记曲线图；反馈区改为可横向滑动卡片；
 #   发起人（cities.by == name）可修改本城已有别人署名的笔记（保留原作者署名）；/stats.json 带 daily。
 # v13（12-23）：表情回应（/react，随 /pull 下发 reactions）、留言里 @ 成员提醒（/comment 自动拆 @，/mention_ack 确认，
@@ -54,7 +59,7 @@ APP = "memory-harbor-lan"
 #      不动格子、不算 accepted）；不存在的 id 只允许署自己的名。
 #   ② 对账：cells 按活笔记一致化（reconcile_cells）、/pull?since=0 明确 full:true、
 #      新增 /state 一次取全量快照（notes + cells + members + points + seq）。
-VERSION = "14"
+VERSION = "15"
 MAX_BODY = 4 * 1024 * 1024      # 一次 push 最多 4MB（几千条心事绰绰有余）
 MAX_CITY = 64
 MAX_NAME = 32
@@ -85,7 +90,7 @@ TOKEN_FILE_NAME = "token.txt"
 ADMIN_KEY = ""
 ADMIN_FILE_NAME = "admin_key.txt"
 # 不用口令也能访问的路径（客户端连之前要先探通 /health；favicon 无所谓）
-OPEN_PATHS = ("/health", "/favicon.ico")
+OPEN_PATHS = ("/health", "/favicon.ico", "/s")
 # 对公网"藏起来"的路径：没有口令时直接 404（看起来像没有这个地址）
 HIDDEN_PATHS = ("/", "/stats.json")
 # 同一个 IP 连续输错太多次就暂时挡住（防暴力猜口令）：窗口内最多错 20 次
@@ -264,6 +269,25 @@ CREATE TABLE IF NOT EXISTS note_mentions (    -- v13：留言里 @ 到的成员�
 );
 CREATE INDEX IF NOT EXISTS idx_reactions_city ON note_reactions (city, note);
 CREATE INDEX IF NOT EXISTS idx_mentions_to ON note_mentions (city, to_n, seen);
+CREATE TABLE IF NOT EXISTS app_users (         -- v15：登录使用过应用的人（= 一座私人港湾）
+    name     TEXT PRIMARY KEY,                 -- 港湾账号名（登录名）
+    first_ts INTEGER NOT NULL DEFAULT 0,       -- 第一次登录使用应用
+    last_ts  INTEGER NOT NULL DEFAULT 0,       -- 最近一次登录 / 打开
+    platform TEXT NOT NULL DEFAULT '',
+    version  TEXT NOT NULL DEFAULT '',
+    opens    INTEGER NOT NULL DEFAULT 0,       -- 打开过多少次
+    notes    INTEGER NOT NULL DEFAULT 0        -- 他私人港湾里有多少条心事（最近一次上报）
+);
+CREATE INDEX IF NOT EXISTS idx_app_users_first ON app_users (first_ts);
+CREATE TABLE IF NOT EXISTS showcases (         -- v15：年报 3D 城分享（好友打开 /s?id= 可拖动旋转观赏）
+    id    TEXT PRIMARY KEY,
+    ts    INTEGER NOT NULL DEFAULT 0,
+    owner TEXT NOT NULL DEFAULT '',
+    city  TEXT NOT NULL DEFAULT '',
+    year  INTEGER NOT NULL DEFAULT 0,
+    data  TEXT NOT NULL DEFAULT '',
+    views INTEGER NOT NULL DEFAULT 0
+);
 """
 
 # v13：允许的表情回应（客户端同一份；乱传的 emoji 一律 400）
@@ -1531,6 +1555,16 @@ def _local_day(ts) -> str:
     return time.strftime("%Y-%m-%d", time.localtime(int(ts or 0)))
 
 
+def _private_total(conn) -> int:
+    """登录使用过应用的独立账号数 = 私人港湾座数（v15）。"""
+    try:
+        return int(conn.execute(
+            "SELECT COUNT(DISTINCT TRIM(name)) AS n FROM app_users WHERE TRIM(name) != ''"
+        ).fetchone()["n"])
+    except sqlite3.Error:
+        return 0
+
+
 def daily_growth(conn, days: int = 14) -> dict:
     """近 N 天（含今天）每日新增用户与每日写入笔记。"""
     days = max(1, min(60, int(days or 14)))
@@ -1566,6 +1600,20 @@ def daily_growth(conn, days: int = 14) -> dict:
             add_first(r["nm"], r["t"])
     except sqlite3.Error:
         pass
+    # v15：只要登录使用过应用（哪怕没进过共建港湾）就算一位用户 / 一座私人港湾
+    private = [0] * days
+    private_total = 0
+    try:
+        for r in conn.execute(
+                "SELECT TRIM(name) AS nm, MIN(first_ts) AS t FROM app_users "
+                "WHERE TRIM(name) != '' GROUP BY TRIM(name)"):
+            add_first(r["nm"], r["t"])
+            private_total += 1
+            d = _local_day(r["t"])
+            if d in pos:
+                private[pos[d]] += 1
+    except sqlite3.Error:
+        pass
     users = [0] * days
     for ts in first_seen.values():
         d = _local_day(ts)
@@ -1579,9 +1627,11 @@ def daily_growth(conn, days: int = 14) -> dict:
                 notes[pos[d]] += 1
     except sqlite3.Error:
         pass
-    return {"days": labels, "users": users, "notes": notes,
+    return {"days": labels, "users": users, "notes": notes, "private": private,
             "users_total": sum(users), "notes_total": sum(notes),
-            "note": "新增用户=首次进入共建港湾/绑定云账号的独立昵称；写入笔记=当日新建或修改且未删除的心事"}
+            "private_total": private_total,
+            "note": "新增用户=首次登录使用应用 / 首次进入共建港湾 / 绑定云账号的独立账号；"
+                    "私人港湾=登录使用过应用的独立账号（每人一座）；写入笔记=当日新建或修改且未删除的心事"}
 
 
 def _svg_growth_svg(labels: list, values: list, color: str) -> str:
@@ -1678,7 +1728,8 @@ def dashboard_page(cities: list, totals: dict, host: str, feedback=None,
     """看板：服务器状态 + 城市表 + 近 14 天增长曲线 + 可滑动反馈区。"""
     up = human_uptime(time.time() - START_TIME)
     size = db_size()
-    growth = growth or {"days": [], "users": [], "notes": [], "users_total": 0, "notes_total": 0}
+    growth = growth or {"days": [], "users": [], "notes": [], "private": [],
+                        "users_total": 0, "notes_total": 0, "private_total": 0}
     rows = []
     for c in cities:
         members = c["members"]
@@ -1711,12 +1762,16 @@ def dashboard_page(cities: list, totals: dict, host: str, feedback=None,
         '<div class="charts">'
         '<div class="chartcard"><h3>每日新增用户（近 %d 天）</h3>'
         '<div class="sum">%d<small>人</small></div>%s</div>'
+        '<div class="chartcard"><h3>每日新增私人港湾（登录使用应用，近 %d 天）</h3>'
+        '<div class="sum">%d<small>座</small></div>%s</div>'
         '<div class="chartcard"><h3>每日写入笔记（近 %d 天）</h3>'
         '<div class="sum">%d<small>条</small></div>%s</div>'
         '</div>'
         '<p class="hint" style="text-align:left;margin:-8px 0 12px;font-size:11.5px;color:#8a8378">%s</p>'
         % (len(growth.get("days", [])), int(growth.get("users_total", 0)),
            _svg_growth_svg(growth.get("days", []), growth.get("users", []), "#2f6f6a"),
+           len(growth.get("days", [])), int(growth.get("private_total", 0)),
+           _svg_growth_svg(growth.get("days", []), growth.get("private", []), "#5f7fbf"),
            len(growth.get("days", [])), int(growth.get("notes_total", 0)),
            _svg_growth_svg(growth.get("days", []), growth.get("notes", []), "#c9822e"),
            _e(growth.get("note", "")))
@@ -1780,10 +1835,11 @@ def dashboard_page(cities: list, totals: dict, host: str, feedback=None,
 </div></div>
 
 <div class="chips">
-  <div class="chip"><div class="n">%d</div><div class="t">港湾</div></div>
+  <div class="chip"><div class="n">%d</div><div class="t">共建港湾</div></div>
   <div class="chip"><div class="n">%d</div><div class="t">成员</div></div>
   <div class="chip"><div class="n">%d</div><div class="t">心事</div></div>
   <div class="chip"><div class="n">%d</div><div class="t">占用格</div></div>
+  <div class="chip"><div class="n">%d</div><div class="t">私人港湾（登录用户）</div></div>
 </div>
 
 <h2>增长趋势</h2>
@@ -1802,9 +1858,197 @@ def dashboard_page(cities: list, totals: dict, host: str, feedback=None,
         _e(VERSION), _e(APP), _e(LISTEN_HOST), LISTEN_PORT, _e(host), _e(up),
         _e(DB_PATH), _e(human_bytes(size)), _e(human_time(now())),
         totals["cities"], totals["members"], totals["notes"], totals["cells"],
+        int(growth.get("private_total", 0)),
         charts_html, table, len(fb_list), fb_html,
     )
     return body
+
+def showcase_missing_page() -> str:
+    return page_shell("分享链接失效了", '<div class="card empty" style="text-align:center">'
+                      "没有找到这份港湾年报分享 —— 链接可能抄漏了，或者服务器已经换过数据。<br>"
+                      "回游戏里让好友重新点一次「分享 3D 城」吧。</div>")
+
+
+def showcase_page(d: dict) -> str:
+    """年报 3D 城观赏页：用一张 canvas 把心事房子们画成立体小城，手指拖动就能转着看。
+    不依赖任何外部库（纯 canvas 2.5D 投影 + 画家算法），点开即看。"""
+    notes = d.get("notes") or []
+    cityn = str(d.get("city") or "港湾")
+    owner = str(d.get("owner") or "")
+    yr = int(d.get("year") or 0)
+    n = len(notes)
+    moods = sorted({int(it.get("m", 7)) for it in notes if isinstance(it, dict)})
+    title = "%s 的 3D 港湾" % (owner if owner else cityn)
+    sub = ("%s · %d 条心事 · %d 种心情颜色 · 拖动旋转观赏" % (
+        ("%s 年报" % yr) if yr else "年报", n, len(moods)))
+    raw_json = json.dumps({"notes": notes, "city": cityn}, ensure_ascii=False).replace("</", "<\\/")
+    body = """
+<div class="showwrap">
+  <div class="showhead"><h1>%s</h1><p>%s</p></div>
+  <div class="showstage"><canvas id="cv"></canvas>
+    <div class="showhint" id="hint">按住拖动旋转 · 双指 / 滚轮缩放</div>
+  </div>
+  <p class="showfoot">这座城由 %d 条心事组成，每一栋是一段被认真写下来的日子。<br>
+  想写下自己的？在「记忆港湾」里登录就能拥有一座私人港湾。</p>
+</div>
+<script>window.__SHOW__ = %s;</script>
+<style>
+.showwrap{max-width:900px;margin:0 auto;padding:10px 12px 24px}
+.showhead{text-align:center;margin:8px 0 12px}
+.showhead h1{font-size:22px;margin:0 0 4px;color:#2f3a35}
+.showhead p{margin:0;color:#7a7568;font-size:13px}
+.showstage{position:relative;width:100%%;height:min(72vh,620px);min-height:360px;
+  border-radius:14px;overflow:hidden;background:linear-gradient(#eaf1f4,#f7f2e6);
+  box-shadow:0 12px 34px rgba(52,44,30,.16);touch-action:none}
+#cv{width:100%%;height:100%%;display:block;cursor:grab}
+#cv.drag{cursor:grabbing}
+.showhint{position:absolute;left:0;right:0;bottom:10px;text-align:center;font-size:12px;
+  color:#7a7568;pointer-events:none;background:linear-gradient(transparent,rgba(255,255,255,.55))}
+.showfoot{text-align:center;color:#7a7568;font-size:12.5px;line-height:1.7;margin:14px 0 0}
+</style>
+<script>
+(function(){
+  var D = (window.__SHOW__ && window.__SHOW__.notes) || [];
+  var cv = document.getElementById("cv"); if (!cv) return;
+  var ctx = cv.getContext("2d"), hint = document.getElementById("hint");
+  var COLORS = ["#a8cfc2","#f7c96b","#93c7ec","#8b9bc0","#d98b78","#aeb3ba","#c0a3d0","#e3d5b8"];
+  var cx = 0, cz = 0, i;
+  if (D.length) {
+    var minx=1e9,maxx=-1e9,minz=1e9,maxz=-1e9;
+    for (i=0;i<D.length;i++){var q=D[i]; if(q.x<minx)minx=q.x; if(q.x>maxx)maxx=q.x; if(q.z<minz)minz=q.z; if(q.z>maxz)maxz=q.z;}
+    cx=(minx+maxx)/2; cz=(minz+maxz)/2;
+    var span=Math.max(maxx-minx, maxz-minz)+6;
+  } else { var span=12; }
+  var worldR = Math.max(span*0.62, 5);
+  var yaw = -0.65, pitch = 0.92, zoom = 1.0, W = 0, H = 0, focal = 700, camR = 0, auto = true, lastAct = 0;
+  function resize(){
+    var r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio||1);
+    W = r.width; H = r.height; cv.width = Math.max(2, Math.round(W*dpr)); cv.height = Math.max(2, Math.round(H*dpr));
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+  }
+  function proj(x,y,z){
+    var sy=Math.sin(yaw), cyv=Math.cos(yaw), sp=Math.sin(pitch), cp=Math.cos(pitch);
+    var xr = x*cyv - z*sy, zr = x*sy + z*cyv;
+    var yr = y*cp - zr*sp, zc = y*sp + zr*cp;
+    var d = zc + camR;
+    var f = focal / Math.max(0.5, d);
+    return [W/2 + xr*f*zoom, H/2 - (yr - worldR*0.10)*f*zoom, d];
+  }
+  function face(pts, color, shade){
+    var a = [], k;
+    for (k=0;k<pts.length;k++){ var p = proj(pts[k][0],pts[k][1],pts[k][2]); a.push(p); }
+    ctx.beginPath(); ctx.moveTo(a[0][0],a[0][1]);
+    for (k=1;k<a.length;k++) ctx.lineTo(a[k][0],a[k][1]);
+    ctx.closePath();
+    ctx.fillStyle = color; ctx.fill();
+    if (shade) { ctx.fillStyle = "rgba(30,26,20,"+shade+")"; ctx.fill(); }
+    ctx.strokeStyle = "rgba(60,50,36,.18)"; ctx.lineWidth = 1; ctx.stroke();
+  }
+  function tint(hex, k){
+    var r=parseInt(hex.substr(1,2),16), g=parseInt(hex.substr(3,2),16), b=parseInt(hex.substr(5,2),16);
+    function m(v){ return Math.max(0, Math.min(255, Math.round(v*k))); }
+    return "rgb("+m(r)+","+m(g)+","+m(b)+")";
+  }
+  function draw(now){
+    if (!W || !H) resize();
+    camR = worldR * 2.7 / Math.max(0.55, zoom);
+    focal = Math.max(W, H) * 0.95;
+    if (auto && now - lastAct > 2600) yaw += 0.0045;
+    // 底色
+    var g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,"#e8f0f3"); g.addColorStop(1,"#f7f1e3");
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+    // 地面格子
+    var R = Math.ceil(worldR) + 2, half = R;
+    var gf = [];
+    for (var gx=-half; gx<half; gx++){
+      for (var gz=-half; gz<half; gz++){
+        var wx = gx + 0.5, wz = gz + 0.5;
+        if (Math.hypot(wx, wz) > R + 0.6) continue;
+        gf.push([gx,gz]);
+      }
+    }
+    for (var j=0;j<gf.length;j++){
+      var a=gf[j][0], b=gf[j][1];
+      var p0=proj(a,0,b), p1=proj(a+1,0,b), p2=proj(a+1,0,b+1), p3=proj(a,0,b+1);
+      ctx.beginPath(); ctx.moveTo(p0[0],p0[1]); ctx.lineTo(p1[0],p1[1]); ctx.lineTo(p2[0],p2[1]); ctx.lineTo(p3[0],p3[1]); ctx.closePath();
+      ctx.fillStyle = ((a+b)&1) ? "rgba(214,228,214,.55)" : "rgba(226,235,221,.55)"; ctx.fill();
+      ctx.strokeStyle = "rgba(120,135,115,.14)"; ctx.lineWidth = 1; ctx.stroke();
+    }
+    // 房子：按深度从远到近画
+    var boxes = [];
+    for (var k=0;k<D.length;k++){
+      var q = D[k], hx = q.x - cx + 0.5, hz = q.z - cz + 0.5;
+      var hgt = 0.9 + ((q.x*7 + q.z*13 + (q.p||0)*5) %% 5) * 0.22 + ((q.m||0)%%3)*0.12;
+      boxes.push({x:hx, z:hz, w:0.66, d:0.66, h:hgt, c:COLORS[(q.m|0)%%8] || COLORS[7], key:0});
+    }
+    for (k=0;k<boxes.length;k++){
+      var bb=boxes[k]; var sy=Math.sin(yaw), cyv=Math.cos(yaw);
+      bb.key = (bb.x*sy + bb.z*cyv) + 0.001*(bb.x*cyv - bb.z*sy);
+    }
+    boxes.sort(function(A,B){ return B.key - A.key; });
+    for (k=0;k<boxes.length;k++){
+      var o=boxes[k], x0=o.x-o.w/2, x1=o.x+o.w/2, z0=o.z-o.d/2, z1=o.z+o.d/2, y1=o.h, c=o.c;
+      // 顶
+      face([[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]], tint(c,1.12), 0);
+      // 侧墙（都画，靠深度排序视觉可接受；颜色深浅区分朝向）
+      face([[x0,y1,z0],[x1,y1,z0],[x1,0,z0],[x0,0,z0]], tint(c,0.86), 0.04);
+      face([[x0,y1,z1],[x1,y1,z1],[x1,0,z1],[x0,0,z1]], tint(c,0.78), 0.06);
+      face([[x0,y1,z0],[x0,y1,z1],[x0,0,z1],[x0,0,z0]], tint(c,0.70), 0.07);
+      face([[x1,y1,z0],[x1,y1,z1],[x1,0,z1],[x1,0,z0]], tint(c,0.92), 0.03);
+    }
+  }
+  var drag=null, pts={}, pinchD=0;
+  function down(e){
+    cv.setPointerCapture && cv.setPointerCapture(e.pointerId);
+    pts[e.pointerId] = {x:e.clientX, y:e.clientY};
+    var keys = Object.keys(pts);
+    if (keys.length === 1){ drag = {x:e.clientX, y:e.clientY}; cv.classList.add("drag"); }
+    else if (keys.length === 2){ pinchD = dist2(); }
+    auto = false; lastAct = performance.now();
+  }
+  function dist2(){
+    var ks = Object.keys(pts); if (ks.length < 2) return 0;
+    var a = pts[ks[0]], b = pts[ks[1]];
+    return Math.hypot(a.x-b.x, a.y-b.y);
+  }
+  function move(e){
+    if (!pts[e.pointerId]) return;
+    pts[e.pointerId].x = e.clientX; pts[e.pointerId].y = e.clientY;
+    var keys = Object.keys(pts);
+    if (keys.length === 2){
+      var dd = dist2(); if (pinchD > 0 && dd > 0){ zoom = Math.max(0.55, Math.min(2.4, zoom * (dd / pinchD))); } pinchD = dd;
+      lastAct = performance.now(); e.preventDefault(); return;
+    }
+    if (drag){
+      yaw += (e.clientX - drag.x) * 0.008;
+      pitch = Math.max(0.28, Math.min(1.35, pitch + (e.clientY - drag.y) * 0.006));
+      drag.x = e.clientX; drag.y = e.clientY; lastAct = performance.now();
+    }
+  }
+  function up(e){
+    delete pts[e.pointerId];
+    if (!Object.keys(pts).length){ drag = null; cv.classList.remove("drag"); }
+    auto = true; lastAct = performance.now();
+  }
+  cv.addEventListener("pointerdown", down);
+  cv.addEventListener("pointermove", move);
+  cv.addEventListener("pointerup", up);
+  cv.addEventListener("pointercancel", up);
+  cv.addEventListener("wheel", function(e){
+    e.preventDefault(); zoom = Math.max(0.55, Math.min(2.4, zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
+    lastAct = performance.now();
+  }, {passive:false});
+  window.addEventListener("resize", function(){ resize(); });
+  resize();
+  if (D.length === 0 && hint) hint.textContent = "这座城这一年还很安静，没有落下一栋房子";
+  function loop(t){ draw(t || 0); requestAnimationFrame(loop); }
+  requestAnimationFrame(loop);
+})();
+</script>
+""" % (_e(title), _e(sub), n, raw_json)
+    return body
+
 
 def landing_page(info: dict) -> str:
     """扫码落地页：代号放大到一眼能抄，配二维码方便转给别人。"""
@@ -2036,12 +2280,16 @@ class HarborHandler(BaseHTTPRequestHandler):
                 return self.api_stats()
             if path == "/harbor":
                 return self.api_harbor(query)
+            if path == "/search":
+                return self.api_search(query)
             if path == "/qr":
                 return self.api_qr(query)
             if path == "/j":
                 return self.api_landing(query)
             if path == "/acct/restore":
                 return self.api_acct_restore(query)
+            if path == "/s":
+                return self.api_showcase_page(query)
             if path == "/":
                 return self.api_dashboard()
             return self._fail(404, "no such endpoint: " + path)
@@ -2076,6 +2324,10 @@ class HarborHandler(BaseHTTPRequestHandler):
                 return self.api_feedback()
             if path == "/acct/login":
                 return self.api_acct_login()
+            if path == "/visit":
+                return self.api_visit()
+            if path == "/showcase":
+                return self.api_showcase()
             if path == "/acct/backup":
                 return self.api_acct_backup()
             if path == "/like":
@@ -2099,7 +2351,17 @@ class HarborHandler(BaseHTTPRequestHandler):
 
     # -------------------------------------------------- 接口实现
     def _host(self) -> str:
-        """二维码里的主机名：客户端从哪个地址连进来就用哪个（手机才打得开）。"""
+        """二维码 / 分享链接里的主机名：客户端从哪个地址连进来就用哪个（手机才打得开）。
+        v20：云托管网关把 Host 改写成 127.0.0.1，同时用 x-wb-base-url 带上真实公网地址
+        （https://<域名>/?sharecode=…）—— 优先取它，不然分享出去的链接好友打不开。"""
+        base = (self.headers.get("x-wb-base-url") or "").strip()
+        if base:
+            try:
+                hp = urlparse(base).netloc
+                if hp:
+                    return hp
+            except Exception:
+                pass
         host = (self.headers.get("Host") or "").strip()
         return host or fallback_host()
 
@@ -2119,6 +2381,133 @@ class HarborHandler(BaseHTTPRequestHandler):
         sys.stdout.flush()
         self._send(200, {"ok": True, "code": code, "name": name, "created": created,
                          "by": nick})
+
+    def api_search(self, query):
+        """v15：共建港湾搜索引擎 —— 按港湾名称 / 成员昵称 / 代号找城。
+        GET /search?q=xxx → {ok, q, total, harbors:[{code,name,members,by,notes,cells,last}]}
+        只返回能公开的概况，不返回心事正文。"""
+        raw = (query.get("q") or [""])[0]
+        qq = q(raw, 40).strip()
+        if not qq:
+            return self._send(200, {"ok": True, "q": "", "total": 0, "harbors": []})
+        needle = qq.lower()
+        code_up = qq.upper()
+        conn = db()
+        hits = []
+        total = 0
+        for c in all_harbors(conn):
+            total += 1
+            names = [str(m).lower() for m in c.get("members", [])]
+            hit = (needle in str(c.get("name", "")).lower()
+                   or needle in str(c.get("code", "")).lower()
+                   or code_up == str(c.get("code", "")).upper()
+                   or any(needle in m for m in names))
+            if not hit:
+                continue
+            hits.append({
+                "code": c["code"], "name": c["name"], "by": c.get("by", ""),
+                "members": c.get("members", []), "notes": int(c.get("notes", 0)),
+                "cells": int(c.get("cells", 0)), "last": int(c.get("last", 0)),
+                "created": int(c.get("created", 0)),
+            })
+            if len(hits) >= 40:
+                break
+        self._send(200, {"ok": True, "q": qq, "total": len(hits), "harbors": hits,
+                         "searched": total})
+
+    def api_visit(self):
+        """v15：登录使用应用上报 —— 只要登录使用过应用就算一位用户 / 一座私人港湾。
+        POST /visit {name, platform, version, notes}"""
+        data = self._body()
+        name = clean_name(data.get("name"))
+        if not name:
+            return self._fail(400, "name is required")
+        platform = q(data.get("platform"), 24)
+        ver = q(data.get("version"), 24)
+        notes_n = max(0, min(99999, num(data.get("notes"), 0)))
+        ts = now()
+        conn = db()
+        with conn:
+            conn.execute(
+                "INSERT INTO app_users (name, first_ts, last_ts, platform, version, opens, notes) "
+                "VALUES (?, ?, ?, ?, ?, 1, ?) "
+                "ON CONFLICT(name) DO UPDATE SET last_ts = excluded.last_ts, "
+                "platform = CASE WHEN excluded.platform != '' THEN excluded.platform ELSE app_users.platform END, "
+                "version = CASE WHEN excluded.version != '' THEN excluded.version ELSE app_users.version END, "
+                "opens = app_users.opens + 1, notes = excluded.notes",
+                (name, ts, ts, platform, ver, notes_n),
+            )
+        self._send(200, {"ok": True, "private_total": _private_total(conn)})
+
+    def _scheme(self) -> str:
+        raw = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+        return raw if raw in ("http", "https") else "http"
+
+    def api_showcase(self):
+        """v20：年报里「这座城市的 3D 城」—— 存一份轻量城市快照，返回好友能打开分享链接。
+        POST /showcase {name, city, year, notes:[{x,z,m,p}]} → {ok, id, url}"""
+        data = self._body()
+        notes_raw = data.get("notes")
+        if not isinstance(notes_raw, list):
+            return self._fail(400, "bad_notes")
+        clean = []
+        for it in notes_raw[:1200]:
+            if not isinstance(it, dict):
+                continue
+            clean.append({
+                "x": max(-40, min(40, num(it.get("x"), 0))),
+                "z": max(-40, min(40, num(it.get("z"), 0))),
+                "m": max(0, min(7, num(it.get("m"), 7))),
+                "p": max(0, min(30, num(it.get("p"), 0))),
+            })
+        owner = clean_name(data.get("name"))
+        cityn = q(data.get("city"), 40) or DEFAULT_HARBOR_NAME
+        yr = num(data.get("year"), 0)
+        payload = json.dumps({"v": 1, "city": cityn, "owner": owner, "year": yr,
+                              "notes": clean}, ensure_ascii=False, separators=(",", ":"))
+        if len(payload.encode("utf-8")) > 200000:
+            return self._fail(413, "too_large")
+        sid = "".join(random.choice(CODE_ALPHABET) for _ in range(8)).lower()
+        conn = db()
+        with conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO showcases (id, ts, owner, city, year, data, views) "
+                "VALUES (?, ?, ?, ?, ?, ?, 0)",
+                (sid, now(), owner, cityn, yr, payload),
+            )
+        url = "%s://%s/s?id=%s" % (self._scheme(), self._host(), sid)
+        # 云托管网关要求每个请求都带 sharecode（没有就 403「链接不完整」）——
+        # 网关会在请求头 x-wb-share-code / x-wb-base-url 里告诉我们；自建服务看 query。
+        sc = (self.headers.get("x-wb-share-code") or "").strip()
+        if not sc:
+            try:
+                sc = (parse_qs(urlparse(self.path).query).get("sharecode") or [""])[0]
+            except Exception:
+                sc = ""
+        if sc:
+            url += "&sharecode=" + sc
+        print("  [年报分享] %s  %s  %d 条心事 → %s" % (sid, cityn, len(clean), url))
+        self._send(200, {"ok": True, "id": sid, "url": url})
+
+    def api_showcase_page(self, query):
+        """好友打开的年报 3D 观赏页（免口令、只读）：拖动旋转 / 缩放一座心事之城。"""
+        sid = q((query.get("id") or [""])[0], 24).lower()
+        conn = db()
+        row = None
+        if sid:
+            row = conn.execute("SELECT * FROM showcases WHERE id = ?", (sid,)).fetchone()
+        if row is None:
+            return self._send_html(404, showcase_missing_page())
+        try:
+            with conn:
+                conn.execute("UPDATE showcases SET views = views + 1 WHERE id = ?", (sid,))
+        except sqlite3.Error:
+            pass
+        try:
+            data = json.loads(row["data"])
+        except Exception:
+            return self._send_html(404, showcase_missing_page())
+        self._send_html(200, showcase_page(data))
 
     def api_harbor(self, query):
         code = (query.get("code") or [""])[0]
@@ -2191,6 +2580,7 @@ class HarborHandler(BaseHTTPRequestHandler):
                 "members": conn.execute("SELECT COUNT(*) AS n FROM members").fetchone()["n"],
                 "notes": conn.execute("SELECT COUNT(*) AS n FROM notes WHERE deleted = 0").fetchone()["n"],
                 "cells": conn.execute("SELECT COUNT(*) AS n FROM cells WHERE deleted = 0").fetchone()["n"],
+                "private_harbors": _private_total(conn),
             },
             "harbors": cities,
             "daily": daily_growth(conn, 14),
@@ -2215,6 +2605,10 @@ class HarborHandler(BaseHTTPRequestHandler):
                 "POST /comment": '{"city":"","name":"","note":"","text":"..."} 给心事留言',
                 "POST /gift": '{"city":"","from":"","to":"","decor":"windmill"} 送装饰给城里好友',
                 "POST /gift_claim": '{"city":"","name":"","ids":[1]} 收礼人确认已收到',
+                "GET /search?q=": "按港湾名称 / 成员昵称 / 代号搜共建港湾（v15）",
+                "POST /visit": '{"name":"...","platform":"","version":"","notes":0} 登录使用应用上报（v15：私人港湾口径）',
+                "POST /showcase": '{"name":"","city":"","year":2026,"notes":[{"x":0,"z":0,"m":0}]} 年报 3D 城分享',
+                "GET /s?id=": "年报 3D 城观赏页（可拖动旋转，免口令）",
             },
         })
 

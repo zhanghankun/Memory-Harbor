@@ -48,6 +48,7 @@
 - 12-25 · 扫码体验点「落成一栋房子」卡死修复：竖屏画幅改按浏览器视口宽度判定（键盘弹出/重载不再切回 KEEP）、引导卡片每帧兜底避让目标（v18b / 1.0.4）
 - 12-25 下午 · 新手教程后半段接不上修复：教程进度改存账号级文件（进共建港湾不再从 1/10 重开、回私人港湾能弹最后细则/欢迎页）、参观第 7 步「下一条」不再被聊天面板吃掉（v18c / 1.0.5）
 - 12-26 · 送好友的装饰摆进共建港湾（聊天 kind=decor 全城广播 + 确定性落格，双方/全员可见）、书角与笔记本卡片的他人留言/更新红点、权属方案 A（NOTICE / THIRD-PARTY-NOTICES / git 初始提交）（v19 / 1.0.6）
+- 12-27 · 后端 v15「私人港湾 / 登录即新用户」口径与看板曲线、绑定手机号后云端同包含共建港湾、**年报**（全年篇数 / 最早最晚 / 各心情颜色 + 暖心话 + 城市 3D 截图 + 好友可拖动旋转的分享页）、书页搜索与共建港湾搜索引擎、手机切回前台立刻重连 + 探测/请求看门狗、铺路让草木让位（v20 / 1.0.7）
 - 工具箱：怎么跑、怎么测、怎么出图
 - 文档地图
 
@@ -369,6 +370,19 @@ godot --path src -- --demo --nocele --perftest=6
 - **验收**：`--giftdisplaytest ok []`（`decor` 广播→礼物清单→确定性格位→装饰节点真的画出来→不污染本地装饰→避让心事格→收礼不再本地加一件）；`--bookbadgetest ok []`（首进基线、他人留言、打开书页、点开详情、自己留言不算、他人新增心事、读档后已看状态保留）；`--booktest`、`--coachtest`、`--tourtest`、`--welcometest`、`--tutpersisttest`、`--roadshow --roadshowtest`、`--chattest` 全过。
 - **版本与交付**：Android `versionCode 6→7 / versionName 1.0.5→1.0.6`、Windows `1.0.6.0`；`dist-user/web/`（`pack-202612260950.pck`）已重新发布到 `https://memory-harbor-user.app.workbuddy.host/?sharecode=QUKGI24RJI`（线上已核对 `mainPack=pack-202612260950.pck`、`virtualKeyboard:true`，包体与本地逐字节一致）；桌面已同步 1.0.6 的 APK / EXE / 二维码。服务端保持 v14（装饰广播走聊天，无需服务端改动）。详见 `docs/cloud-social-and-xmas-v19.md`。
 
+## 12-27 · 私人港湾统计、云端同步共建城、年报 3D 城分享、搜索、手机重连、铺路穿模（v20 / 1.0.7）
+
+- **后端私人港湾 / 登录用户（服务端 v15）**：新增 `POST /visit` 与 `app_users` 表 —— 只要登录使用应用就算一位用户 / 一座私人港湾；`daily_growth` 增 `private` 序列与 `private_total`；看板多一个「私人港湾（登录用户）」指标和「每日新增私人港湾」曲线，`/stats.json` 的 `totals.private_harbors` 同步。客户端在连上云端（`pong` / `joined`）时上报一次 `_report_visit()`。
+- **绑定手机号后私人港湾 + 共建港湾都云同步**：`CloudApi.pack_account` 除 `accounts/<uid>/` 与 `shared/list.json` 外，把 `Account.shared_for(name)` 的 `shared/<id>/` 一起打包（超 2MB 先砍图片 / 低优先级）；恢复 `apply_pack` 直接写回；`_cloud_sig()` 把共建城文件算进指纹，共建城里有改动 20 秒内自动备份。
+- **年报**：复用周报面板 —— `year_overview`（全年篇数、用到几种心情颜色、**全年最早 / 最晚 HH:MM 写下**）、每个心情颜色一张 `year_mood`（这一年写了 N 篇 + 最早最晚 + `WEEK_WARM` 暖心话）、`year_quote`、最后一张 `year_city`（当前城市的 3D 截图 `_sub.get_texture().get_image()` 裁 16:10 + 「分享这座 3D 城」按钮 + 链接框 + 复制链接）。入口在书页右上角「年报 ›」与笔记面板「今年年报」。
+- **3D 城分享（好友可旋转观赏）**：`POST /showcase` 存城市快照 → 返回 `/s?id=…`；`GET /s` 是免口令只读页，纯 canvas 2.5D 投影小城，拖动旋转 / 双指或滚轮缩放 / 自动缓慢转动，不依赖外部库。
+- **书页搜索**：书页页眉下加搜索框，按文字 / 作者 / 心情名 / 日期跨所有纸过滤，无结果有提示，翻纸自动退出搜索。
+- **共建港湾搜索引擎**：共建页（pick）加搜索输入 + 按钮（港湾名称 / 好友昵称 / 代号），走服务端 `GET /search?q=`，结果卡片显示城名、代号·人数·心事数、成员名单与「进这座城」。
+- **手机端老是连不上**：`NOTIFICATION_APPLICATION_RESUMED` → `_on_app_resumed()`（清卡住的探测、`HarborSync.on_resume()` 换旧连接、退避清零、立刻重连）；探测加代际 `_sync_probe_gen` 与 13 秒看门狗；同步节点加 19 秒看门狗 `watchdog()` 与 `_hard_reset()`（丢过期队列、换新 HTTPRequest、旧回音忽略）。
+- **铺路穿模**：铺地时置 `_scenery_rebuild_dirty`，`_rebuild_decor_only()` 里重建 `Scenery.build(_scenery_root, city, state)` 并补雪/夜色/雨天参数 —— 树和花草从刚铺的路上消失。
+- **验收**：`--yearlytest ok []`、`--searchtest ok []`、`--pavetest ok []`、`--packtest ok []`；回归 `--booktest`、`--bookbadgetest`、`--weeklytest`、`--giftdisplaytest`、`--notetest`、`--uitest bad=[]`。本地 v15 服务接口核对 visit / search / showcase / s 页 / stats / 看板均通过。
+- **版本与交付**：Android `versionCode 7→8 / versionName 1.0.6→1.0.7`、Windows `1.0.7.0`；`dist-user/web/`（`pack-202612271011.pck`）已重新发布到 `https://memory-harbor-user.app.workbuddy.host/?sharecode=QUKGI24RJI` 并核对引用一致；服务端 v15 已重新发布到 `https://memory-harbor-sync.app.workbuddy.host/?sharecode=ZCCPFRYAIM`（线上 `version 15`、4 城 / 22 条心事保留，`/showcase` → `/s?id=…&sharecode=…` 实测 200）；桌面 APK / EXE 已同步（APK `versionCode 8 / 1.0.7`，EXE `1.0.7.0`）。详见 `docs/cloud-social-and-xmas-v20.md`。
+
 ## 工具箱：怎么跑、怎么测、怎么出图
 
 ```bash
@@ -415,6 +429,7 @@ bash tools/build_all.sh
 | `docs/cloud-social-and-xmas-v18b.md` | 12-25：扫码体验点「落成一栋房子」卡死修复（竖屏画幅按视口宽度判定 + 引导卡片每帧避让），1.0.4 / versionCode 5 |
 | `docs/cloud-social-and-xmas-v18c.md` | 12-25 下午：新手教程后半段接不上修复（教程进度改账号级教程进度文件 + 参观第 7 步气泡提到兄弟队列最后 + 首进别人城不继承教程字段 + 访客号重名重试），1.0.5 / versionCode 6 |
 | `docs/cloud-social-and-xmas-v19.md` | 12-26：送好友的装饰摆进共建港湾（双方可见）、书角与笔记本卡片新留言红点、权属方案 A（NOTICE / 第三方许可 / git 初始提交），1.0.6 / versionCode 7 |
+| `docs/cloud-social-and-xmas-v20.md` | 12-27：后端 v15 私人港湾统计、云同步含共建港湾、年报 3D 城分享、书页 / 共建搜索、手机重连加固、铺路让草木让位，1.0.7 / versionCode 8 |
 | `docs/architecture/android-adaptation.md` / `web-adaptation.md` | 手机与网页适配 |
 | `docs/architecture/crash-triage.md` | 安卓闪退排查手册与三层埋点 |
 | `docs/performance.md` | 性能体检方法、合批与各项优化的前后数据 |

@@ -201,67 +201,83 @@ static func pack_account(name: String) -> Dictionary:
 	var acc_dir := Account.ROOT + "/" + uid
 	var all: Array = []
 	_dir_files(acc_dir, all)
+	# v20：绑定手机号后，共建港湾的数据也跟着云同步 ——
+	# 把「这个账号在名单里能进的共建城」的 shared/<id>/ 目录一起打包。
 	var shared_list := "user://shared/list.json"
-	# 核心文件先放（超限时先砍图片、最后才砍它们）
-	var core: Array = []
-	var imgs: Array = []
-	var other: Array = []
-	for p in all:
-		var s := str(p)
-		if s.ends_with(".prev"):
+	var shared_dirs: Array = []
+	for rec in Account.shared_for(nm):
+		if typeof(rec) != TYPE_DICTIONARY:
 			continue
-		var low := s.to_lower()
+		var sid := str((rec as Dictionary).get("id", ""))
+		if sid.is_empty() or shared_dirs.has(sid):
+			continue
+		shared_dirs.append(sid)
+	shared_dirs.sort()
+	var shared_all: Array = []
+	for sid in shared_dirs:
+		_dir_files("user://shared/" + str(sid), shared_all)
+	shared_all.sort()
+
+	# 优先级（超限时从后往前砍）：
+	#   ① 自己私人港湾的非图片文件（心事 / 社区 / 设置）
+	#   ② shared/list.json（共建城名单）
+	#   ③ 共建城的非图片文件（心事 / 城数据）
+	#   ④ 自己私人港湾的图片（头像等）
+	#   ⑤ 共建城里的图片
+	# plan 里每项 = [路径, 单文件上限(0=不限)]
+	var plan: Array = []
+	var imgs: Array = []
+	var shared_imgs: Array = []
+	for p in all:
+		var sp := str(p)
+		if sp.ends_with(".prev"):
+			continue
+		var low := sp.to_lower()
 		if low.ends_with(".png") or low.ends_with(".jpg") or low.ends_with(".jpeg") or low.ends_with(".webp"):
-			imgs.append(s)
+			imgs.append(sp)
 		else:
-			other.append(s)
-	core = other.duplicate()
+			plan.append([sp, 0])
 	if FileAccess.file_exists(shared_list):
-		imgs.append(shared_list)   # 很小；放最后没关系，真超限会被砍（见下）
+		plan.append([shared_list, 0])
+	for p in shared_all:
+		var sp2 := str(p)
+		if sp2.ends_with(".prev"):
+			continue
+		var low2 := sp2.to_lower()
+		if low2.ends_with(".png") or low2.ends_with(".jpg") or low2.ends_with(".jpeg") or low2.ends_with(".webp"):
+			shared_imgs.append(sp2)
+		else:
+			plan.append([sp2, 0])
+	for c in imgs:
+		plan.append([str(c), PACK_IMG_MAX])
+	for d in shared_imgs:
+		plan.append([str(d), PACK_IMG_MAX])
 
 	var files: Dictionary = {}
 	var skipped: Array = []
 	var total := 0
-	# 先核心（非图片），再图片（超限就跳）
-	for p in core:
-		var sp := str(p)
-		var f := FileAccess.open(sp, FileAccess.READ)
+	for item in plan:
+		var sp3 := str(item[0])
+		var max_img := int(item[1])
+		var f := FileAccess.open(sp3, FileAccess.READ)
 		if f == null:
 			continue
 		var raw: PackedByteArray = f.get_buffer(f.get_length())
 		f.close()
-		if raw.size() > PACK_MAX_BYTES or total + raw.size() > PACK_MAX_BYTES:
-			skipped.append(sp.trim_prefix("user://"))
+		var sz := raw.size()
+		if max_img > 0 and sz > max_img:
+			skipped.append(sp3.trim_prefix("user://"))
 			continue
-		var key := sp.trim_prefix("user://")
-		if sp.to_lower().ends_with(".json") or sp.to_lower().ends_with(".txt"):
+		if sz > PACK_MAX_BYTES or total + sz > PACK_MAX_BYTES:
+			skipped.append(sp3.trim_prefix("user://"))
+			continue
+		var key := sp3.trim_prefix("user://")
+		var low3 := sp3.to_lower()
+		if low3.ends_with(".json") or low3.ends_with(".txt"):
 			files[key] = {"t": "text", "d": raw.get_string_from_utf8()}
 		else:
 			files[key] = {"t": "b64", "d": Marshalls.raw_to_base64(raw)}
-		total += raw.size()
-	for p in imgs:
-		var sp2 := str(p)
-		var is_shared: bool = sp2 == shared_list
-		var f2 := FileAccess.open(sp2, FileAccess.READ)
-		if f2 == null:
-			continue
-		var fsz := int(f2.get_length())
-		if not is_shared and fsz > PACK_IMG_MAX:
-			f2.close()
-			skipped.append(sp2.trim_prefix("user://"))
-			continue
-		if fsz > PACK_MAX_BYTES or total + fsz > PACK_MAX_BYTES:
-			f2.close()
-			skipped.append(sp2.trim_prefix("user://"))
-			continue
-		var raw2: PackedByteArray = f2.get_buffer(fsz)
-		f2.close()
-		var key2 := sp2.trim_prefix("user://")
-		if is_shared:
-			files[key2] = {"t": "text", "d": raw2.get_string_from_utf8()}
-		else:
-			files[key2] = {"t": "b64", "d": Marshalls.raw_to_base64(raw2)}
-		total += raw2.size()
+		total += sz
 
 	var blob: String = JSON.stringify({
 		"v": 1,

@@ -634,6 +634,17 @@ var _joint_list_scroll: ScrollContainer   # 「我的共建港湾」那条名单
 var _joint_result_code := ""      # 刚建出来的代号（复制按钮读它）
 var _joint_qr_http: HTTPRequest = null
 var _joint_lock: Control          # 未登录时盖在整页上的透明热区（点哪都弹"先登录"）
+## v20：共建港湾搜索引擎（按港湾名称 / 好友昵称 / 代号搜服务器上的城）
+var _joint_search_edit: LineEdit
+var _joint_search_btn: Button
+var _joint_search_status: Label
+var _joint_search_scroll: ScrollContainer
+var _joint_search_list: VBoxContainer
+var _joint_search_q := ""
+var _joint_search_busy := false
+## v20：登录使用应用上报（私人港湾口径）—— 每个账号每次开应用报一次
+var _visit_sent_for := ""
+var _visit_busy := false
 
 ## 共建页那张「连局域网服务器」的卡（用户："先用局域网，好友可以测试"）
 var _sync_card: PanelContainer
@@ -647,6 +658,10 @@ var _sync_url_ok := ""
 ## 找服务器时的探针（一次只探一个候选，短超时）
 var _sync_probe_http: HTTPRequest = null
 var _sync_probe_busy := false
+## v20：探测的"代"——强清一次探测就 +1，还在 await 的旧协程醒来发现代数不对就安静退出，
+## 不会再把 _sync_probe_busy 改回 false 或把过期的结果写进状态行。
+var _sync_probe_gen := 0
+var _sync_probe_started_ms := 0
 var _sync_go: Button
 var _sync_again: Button
 var _sync_check_btn: Button
@@ -865,6 +880,9 @@ var _nb_page_scroll: ScrollContainer
 var _nb_page_list: VBoxContainer
 var _nb_prev_btn: Button
 var _nb_next_btn: Button
+## v20：书页搜索框 + 当前关键词（空 = 普通按纸翻页；非空 = 跨所有纸搜心事）
+var _nb_search_box: LineEdit
+var _nb_search_text := ""
 ## 书页页脚的「＋ 另起一张纸」（底栏那条第小翻页条删掉后搬进来的）
 var _nb_add_btn: Button
 ## 底栏那页方格纸（换主题/量布局时要用）
@@ -1041,6 +1059,9 @@ func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_WM_GO_BACK_REQUEST:
 			_on_back_request()
+		NOTIFICATION_APPLICATION_RESUMED:
+			# v20：切回前台 —— 安卓在后台会把旧连接悄悄掐掉，回来必须立刻补救而不是等 4~30 秒退避
+			call_deferred("_on_app_resumed")
 		NOTIFICATION_APPLICATION_PAUSED:
 			# 切后台：立刻写盘。安卓随时可能把进程收掉，不给第二次机会。
 			_save_all()
@@ -1055,6 +1076,26 @@ func _notification(what: int) -> void:
 				call_deferred("_leave_harbor")
 				return
 			get_tree().quit()
+
+
+## v20：从后台切回前台。手机在后台时系统会冻结 / 掐断旧 socket，回来时节点还以为自己连着，
+## 心跳发出去石沉大海 → 界面停在"已连上"却什么也收不到。这里把卡住的传输层强清掉、
+## 退避清零，该重连马上重连，该补心跳马上补一拍。
+func _on_app_resumed() -> void:
+	if _roadshow or not ACCOUNT.is_logged_in():
+		return
+	if _sync_probe_busy and Time.get_ticks_msec() - _sync_probe_started_ms > 1200:
+		_sync_probe_reset("切回前台，旧探测作废")
+	if _sync_node != null and is_instance_valid(_sync_node):
+		_sync_node.on_resume()
+	_sync_retry_cd = 0.0
+	_sync_retry_n = 0
+	_sync_ok = false
+	if ACCOUNT.mode == "shared" and not ACCOUNT.shared_code.is_empty():
+		# 进过城就一定重新握一次手（哪怕标记还是"已连上"—— 旧连接很可能已经死了）
+		_reconnect_for_chat(true)
+	elif not _sync_probe_busy:
+		_joint_auto_sync()
 
 
 ## 现在人在哪个模式里："shared" / "private"（私人港湾含"随便看看"的没登录老家）
@@ -1615,6 +1656,26 @@ func _ready() -> void:
 	# 验收：底栏小翻页条已删 + 书页里翻一张就换地图（不需要画面）
 	if "--booktest" in OS.get_cmdline_user_args():
 		_booktest()
+		return
+
+	# 验收：年报（年度小报告）数据 + 卡片渲染（v20）
+	if "--yearlytest" in OS.get_cmdline_user_args():
+		_yearlytest()
+		return
+
+	# 验收：书页搜索 / 共建港湾搜索的结果渲染（v20）
+	if "--searchtest" in OS.get_cmdline_user_args():
+		_searchtest()
+		return
+
+	# 验收：铺路后那一格的草木要让位（连 Scenery 一起重建，不穿模）（v20）
+	if "--pavetest" in OS.get_cmdline_user_args():
+		_pavetest()
+		return
+
+	# 验收：云备份包把该账号的共建港湾数据一起打进去（v20）
+	if "--packtest" in OS.get_cmdline_user_args():
+		_packtest()
 		return
 
 	# 出图：底部抽屉拉开（平时是收着的，只露纸边）
@@ -3312,6 +3373,277 @@ func _booktest() -> void:
 		leftover, str(add_ok), str(list_ok), p0 + 1, _page + 1, b0 + 1, _book_page + 1,
 		str(both)])
 	_close_nb_note_page()
+	get_tree().quit()
+
+
+## v20：绑定手机号后云同步要含共建港湾 —— 验证 pack_account 把 shared/<id>/ 也打进去、apply_pack 能写回
+func _packtest() -> void:
+	var bad: Array = []
+	var acc_dir := "user://accounts/" + Account.uid_of("zz_pack_test")
+	var sh_dir := "user://shared/zzpackcity"
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(acc_dir))
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(sh_dir))
+	var f1 := FileAccess.open(acc_dir + "/memory_harbor_notes.json", FileAccess.WRITE)
+	if f1 != null:
+		f1.store_string("{\"who\":\"private\"}")
+		f1.close()
+	var f2 := FileAccess.open(sh_dir + "/memory_harbor_notes.json", FileAccess.WRITE)
+	if f2 != null:
+		f2.store_string("{\"who\":\"shared-city\"}")
+		f2.close()
+	var lp := "user://shared/list.json"
+	var had_list := FileAccess.file_exists(lp)
+	var old_list := ""
+	if had_list:
+		var fl := FileAccess.open(lp, FileAccess.READ)
+		if fl != null:
+			old_list = fl.get_as_text()
+			fl.close()
+	# 临时名单：只有这一座测试城
+	var wl := FileAccess.open(lp, FileAccess.WRITE)
+	if wl != null:
+		wl.store_string(JSON.stringify({"version": 1, "cities": [{
+			"id": "zzpackcity", "name": "测试共建城", "code": "ZZPACK",
+			"members": ["zz_pack_test"], "by": "zz_pack_test", "owner": "zz_pack_test"}]}))
+		wl.close()
+	var pk := CloudApi.pack_account("zz_pack_test")
+	var blob := str(pk.get("blob", ""))
+	var has_shared := blob.contains("shared/zzpackcity/memory_harbor_notes.json")
+	var has_private := blob.contains("accounts/") and blob.contains("memory_harbor_notes.json")
+	if not bool(pk.get("ok", false)) or not has_shared or not has_private:
+		bad.append("pack ok=%s shared=%s private=%s files=%s" % [
+			str(pk.get("ok")), str(has_shared), str(has_private), str(pk.get("files"))])
+	# 改掉共建城文件的内容，再 apply_pack 恢复 —— 应该被写回原样
+	var f3 := FileAccess.open(sh_dir + "/memory_harbor_notes.json", FileAccess.WRITE)
+	if f3 != null:
+		f3.store_string("{\"who\":\"changed\"}")
+		f3.close()
+	var ap := CloudApi.apply_pack(blob)
+	var f4 := FileAccess.open(sh_dir + "/memory_harbor_notes.json", FileAccess.READ)
+	var back := "" if f4 == null else f4.get_as_text()
+	if f4 != null:
+		f4.close()
+	if not bool(ap.get("ok", false)) or not back.contains("shared-city"):
+		bad.append("apply ok=%s back=%s" % [str(ap.get("ok")), back])
+	# 还原真实名单 + 清掉测试文件
+	if had_list:
+		var rl := FileAccess.open(lp, FileAccess.WRITE)
+		if rl != null:
+			rl.store_string(old_list)
+			rl.close()
+	else:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(lp))
+	for p in [acc_dir + "/memory_harbor_notes.json", sh_dir + "/memory_harbor_notes.json",
+			sh_dir + "/memory_harbor_notes.json.prev"]:
+		var ab := ProjectSettings.globalize_path(p)
+		if FileAccess.file_exists(ab):
+			DirAccess.remove_absolute(ab)
+	for d in [acc_dir, sh_dir]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(d))
+	print("PACKTEST %s %s" % ["ok" if bad.is_empty() else "FAIL", str(bad)])
+	get_tree().quit()
+
+
+## v20：铺路后草木层（Scenery）必须跟着重建 —— 不然树还立在新铺的路上（穿模）
+func _pavetest() -> void:
+	community.no_save = true
+	var bad: Array = []
+	# 找一格空着、不在湖里、没有棚子的格子（铺上之后草木该消失）
+	var target := NO_GRID
+	for gx in range(-GridCity.HALF_W, GridCity.HALF_W + 1):
+		for gz in range(-GridCity.HALF_H, GridCity.HALF_H + 1):
+			var g := Vector2i(gx, gz)
+			if city.is_free(g) and not city.in_lake(g) and not city.is_porch(g):
+				target = g
+				break
+		if target != NO_GRID:
+			break
+	if target == NO_GRID:
+		bad.append("找不到可铺的空格")
+	var before_v := -1
+	var old_node: Node = null
+	if _scenery_root != null:
+		for c in _scenery_root.get_children():
+			if str(c.name).begins_with("Scenery"):
+				old_node = c
+				break
+		if old_node is MeshInstance3D and (old_node as MeshInstance3D).mesh != null:
+			before_v = (old_node as MeshInstance3D).mesh.surface_get_array_len(0)
+	community.points += 200
+	_start_place("path_walk")
+	_placing = "path_walk"
+	_place_here(target)
+	if str(city.decor_at(target)) != "path_walk":
+		bad.append("没铺上：%s" % str(city.decor_at(target)))
+	_rebuild_decor_only()
+	var new_node: Node = null
+	if _scenery_root != null:
+		for c in _scenery_root.get_children():
+			if str(c.name).begins_with("Scenery"):
+				new_node = c
+				break
+	var after_v := -1
+	if new_node is MeshInstance3D and (new_node as MeshInstance3D).mesh != null:
+		after_v = (new_node as MeshInstance3D).mesh.surface_get_array_len(0)
+	if old_node != null and new_node == old_node:
+		bad.append("铺路后 Scenery 没重建（还是旧的那张网格）")
+	if before_v > 0 and after_v >= before_v:
+		bad.append("铺路后草木顶点没减少 before=%d after=%d" % [before_v, after_v])
+	_placing = ""
+	print("PAVETEST %s %s before=%d after=%d at=%s" % [
+		"ok" if bad.is_empty() else "FAIL", str(bad), before_v, after_v, str(target)])
+	get_tree().quit()
+
+
+## v20：年报 —— 全年心事数 / 最早最晚 / 各心情颜色篇数 + 暖心的话 / 最后一张是 3D 城
+func _yearlytest() -> void:
+	community.no_save = true
+	var bad: Array = []
+	var now := int(Time.get_unix_time_from_system())
+	var yr := int(_local_dt(now)["year"])
+	var rng := _year_range(yr)
+	var from_ts := int(rng[0])
+	# 用"年内第 n 天 + 时分"造本地时间戳
+	var mk := func(day: int, hh: int, mm: int, mood: int, txt: String) -> Dictionary:
+		return {"text": txt, "ts": from_ts + day * 86400 + hh * 3600 + mm * 60,
+			"mood": mood, "manual": true, "gx": 0, "gz": 0, "kind": "home", "page": 0}
+	var saved: Array = _notes.duplicate(true)
+	_notes.clear()
+	_notes.append(mk.call(1, 0, 15, MoodPalette.Mood.JOY, "元旦刚过就写下一条"))
+	_notes.append(mk.call(150, 23, 42, MoodPalette.Mood.JOY, "夏夜很晚的一条"))
+	_notes.append(mk.call(60, 9, 20, MoodPalette.Mood.CALM, "早上平静的一条"))
+	_notes.append(mk.call(300, 21, 5, MoodPalette.Mood.SADNESS, "深秋傍晚的一条"))
+	# 去年的、明年的都不算进今年
+	_notes.append({"text": "去年的事", "ts": from_ts - 3600, "mood": MoodPalette.Mood.JOY,
+		"manual": true, "gx": 0, "gz": 0, "kind": "home", "page": 0})
+	_notes.append({"text": "明年的事", "ts": int(rng[1]) + 3600, "mood": MoodPalette.Mood.JOY,
+		"manual": true, "gx": 0, "gz": 0, "kind": "home", "page": 0})
+
+	var pages := _yearly_build_pages(yr)
+	if pages.is_empty() or str(pages[0].get("kind", "")) != "year_overview":
+		bad.append("首张不是 year_overview：%s" % str(pages[0] if not pages.is_empty() else {}))
+	else:
+		var ov: Dictionary = pages[0]
+		if int(ov.get("total", -1)) != 4:
+			bad.append("total=%s(要 4)" % str(ov.get("total")))
+		if int(ov.get("colors", -1)) != 3:
+			bad.append("colors=%s(要 3)" % str(ov.get("colors")))
+		if _hhmm_l(int(ov.get("earliest", 0))) != "00:15":
+			bad.append("earliest=%s" % _hhmm_l(int(ov.get("earliest", 0))))
+		if _hhmm_l(int(ov.get("latest", 0))) != "23:42":
+			bad.append("latest=%s" % _hhmm_l(int(ov.get("latest", 0))))
+	var joy := {}
+	var calm := {}
+	var sad := {}
+	for p in pages:
+		if str(p.get("kind", "")) != "year_mood":
+			continue
+		match int(p.get("mood", -1)):
+			MoodPalette.Mood.JOY: joy = p
+			MoodPalette.Mood.CALM: calm = p
+			MoodPalette.Mood.SADNESS: sad = p
+	if joy.is_empty() or int(joy.get("count", 0)) != 2:
+		bad.append("joy=%s" % str(joy))
+	if calm.is_empty() or int(calm.get("count", 0)) != 1 \
+			or _hhmm_l(int(calm.get("first", 0))) != "09:20":
+		bad.append("calm=%s" % str(calm))
+	if sad.is_empty() or int(sad.get("count", 0)) != 1 \
+			or _hhmm_l(int(sad.get("last", 0))) != "21:05":
+		bad.append("sad=%s" % str(sad))
+	if str(pages[pages.size() - 1].get("kind", "")) != "year_city":
+		bad.append("最后一张不是 year_city：%s" % str(pages[pages.size() - 1]))
+	var has_quote := false
+	for p in pages:
+		if str(p.get("kind", "")) == "year_quote":
+			has_quote = true
+	if not has_quote:
+		bad.append("缺引用句卡")
+
+	# 渲染：卡片数应等于 pages 数；色带数 = 卡片数 - 1
+	_report_mode = "year"
+	_weekly_pages = pages
+	_weekly_render_cards()
+	var cnt := _weekly_count_cards()
+	if int(cnt[0]) != pages.size():
+		bad.append("cards=%s(要 %d)" % [str(cnt), pages.size()])
+	if int(cnt[1]) != maxi(0, pages.size() - 1):
+		bad.append("bands=%d(要 %d)" % [int(cnt[1]), pages.size() - 1])
+	# 空年：只有一张 year_empty
+	_weekly_pages = _yearly_build_pages(1999)
+	if _weekly_pages.size() != 1 or str(_weekly_pages[0].get("kind", "")) != "year_empty":
+		bad.append("空年=%s" % str(_weekly_pages))
+
+	_notes = saved
+	_report_mode = "week"
+	print("YEARYLTEST %s %s" % ["ok" if bad.is_empty() else "FAIL", str(bad)])
+	get_tree().quit()
+
+
+## v20：书页搜索 + 共建港湾搜索行渲染
+func _searchtest() -> void:
+	community.no_save = true
+	var bad: Array = []
+	var now := int(Time.get_unix_time_from_system())
+	var saved: Array = _notes.duplicate(true)
+	_notes.clear()
+	_notes.append({"text": "海边捡到一枚贝壳", "ts": now - 300, "mood": MoodPalette.Mood.JOY,
+		"manual": true, "gx": 0, "gz": 0, "kind": "home", "page": 0, "by": "阿青", "id": "s1"})
+	_notes.append({"text": "第二张纸上的贝壳风铃", "ts": now - 200, "mood": MoodPalette.Mood.CALM,
+		"manual": true, "gx": 1, "gz": 0, "kind": "home", "page": 1, "by": "小满", "id": "s2"})
+	_notes.append({"text": "今天只是有点累", "ts": now - 100, "mood": MoodPalette.Mood.SADNESS,
+		"manual": true, "gx": 2, "gz": 0, "kind": "home", "page": 0, "by": "阿青", "id": "s3"})
+	if _page_count < 2:
+		_page_count = 2
+		while _page_seeds.size() < _page_count:
+			_page_seeds.append(0)
+	_build_nb_note_page()
+	# 搜"贝壳"：跨两张纸都应命中（2 条）
+	_nb_search_box.text = "贝壳"
+	_on_nb_search_changed("贝壳")
+	var n1: int = _nb_page_list.get_child_count()
+	# 搜作者"小满"：命中 1 条
+	_nb_search_box.text = "小满"
+	_on_nb_search_changed("小满")
+	var n2: int = _nb_page_list.get_child_count()
+	# 搜心情"忧伤"：命中 1 条
+	_nb_search_box.text = "忧伤"
+	_on_nb_search_changed("忧伤")
+	var n3: int = _nb_page_list.get_child_count()
+	# 搜不存在的词：0 条（显示空状态）
+	_nb_search_box.text = "不存在zzz"
+	_on_nb_search_changed("不存在zzz")
+	var n4: int = _nb_page_list.get_child_count()
+	var empty_ok := false
+	if n4 == 1 and _nb_page_list.get_child(0) is Label:
+		empty_ok = str((_nb_page_list.get_child(0) as Label).text).contains("没有找到")
+	# 清空搜索：回到"第 _book_page 张纸"的普通列表（page 0 有 2 条）
+	_nb_search_box.text = ""
+	_on_nb_search_changed("")
+	var n5: int = _nb_page_list.get_child_count()
+	if n1 != 2 or n2 != 1 or n3 != 1 or not empty_ok or n5 != 2:
+		bad.append("book_search n=%s,%s,%s,%s,%s empty_ok=%s(要 2,1,1,空状态,2)" % [
+			n1, n2, n3, n4, n5, str(empty_ok)])
+	_close_nb_note_page()
+
+	# 共建港湾搜索结果行：3 座城的字典进去 → 应该出现 3 行；点卡片里的按钮不崩
+	var fake: Array = [
+		{"code": "K7QM3X", "name": "海边的城", "members": ["阿青", "小满"], "notes": 12,
+			"by": "阿青", "last": now},
+		{"code": "ABCDEF", "name": "小满的港湾", "members": ["小满"], "notes": 3,
+			"by": "小满", "last": now},
+		{"code": "ZZZZZZ", "name": "旧城", "members": [], "notes": 0, "by": "", "last": now},
+	]
+	_on_harbor_search(fake, "小满")
+	var rows: int = _joint_search_list.get_child_count() if _joint_search_list != null else -1
+	var vis: bool = _joint_search_scroll != null and _joint_search_scroll.visible
+	if rows != 3 or not vis:
+		bad.append("joint_rows=%d vis=%s(要 3, true)" % [rows, str(vis)])
+	_on_harbor_search([], "不存在")
+	if _joint_search_list != null and _joint_search_list.get_child_count() != 0:
+		bad.append("空结果没清空")
+
+	_notes = saved
+	print("SEARCHTEST %s %s" % ["ok" if bad.is_empty() else "FAIL", str(bad)])
 	get_tree().quit()
 
 
@@ -7218,6 +7550,9 @@ func _car_want_now() -> int:
 ## 连续铺地还会合并到下一小段空闲里一次重建，免得点一格卡一次。
 var _decor_rebuild_dirty := false
 var _decor_rebuild_cd := 0.0
+## v20：铺地（路/小路/土路）后，那一格的树和花草要让位，得连 Scenery 一起重建。
+## 单独记一个脏标记，只在真的铺了地时才重扫草木层，摆装饰不碰它。
+var _scenery_rebuild_dirty := false
 ## v16：新落成一栋建筑后，把「整城网格重建」放到下一小拍（先关掉写字页/摊开调整页），
 ## 点击反馈不再卡在按下那一帧。
 var _full_rebuild_pending := NO_GRID
@@ -7262,6 +7597,15 @@ func _rebuild_decor_only() -> void:
 		if str(c.name) == "Decor_airship":
 			_airships.append(c)
 	_cars.build(_decor_root, city, _car_want_now())
+	if _scenery_rebuild_dirty:
+		# v20：铺了路 —— 把草木层也重建一次，占掉的那一格树/花不再留在路上穿模
+		_scenery_rebuild_dirty = false
+		for c in _scenery_root.get_children():
+			c.free()
+		Scenery.build(_scenery_root, city, state)
+		WEATHER.apply_snow(_scenery_root, WEATHER.snowing())
+		Scenery.set_night(maxf(_night, 0.0))
+		Scenery.set_rain(1.0 if WEATHER.raining() else 0.0)
 	_xmas_after_rebuild()
 	_update_status()
 
@@ -7286,6 +7630,7 @@ func _tick_decor_rebuild(delta: float) -> void:
 func _rebuild(animate_grid: Vector2i) -> void:
 	_decor_rebuild_dirty = false
 	_decor_rebuild_cd = 0.0
+	_scenery_rebuild_dirty = false
 	for c in _town_root.get_children():
 		c.free()
 	for c in _scenery_root.get_children():
@@ -10038,6 +10383,7 @@ func _place_here(g: Vector2i) -> void:
 	if paint:
 		# 连续铺路：标记脏，_process 里最多每 60ms 合并重建一次装饰层（不重建房屋网格）
 		_decor_rebuild_dirty = true
+		_scenery_rebuild_dirty = true
 		_decor_rebuild_cd = minf(_decor_rebuild_cd if _decor_rebuild_dirty else 0.0, 0.06)
 		if _decor_rebuild_cd <= 0.0:
 			_decor_rebuild_cd = 0.06
@@ -13464,6 +13810,8 @@ func _build_weekly() -> void:
 	_weekly = Control.new()
 	_weekly.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_weekly.visible = false
+	# v20：压在书页（z_index=6）之上、toast（10）与引导（9）之下
+	_weekly.z_index = 7
 	_ui.add_child(_weekly)
 
 	var dim := ColorRect.new()
@@ -13619,11 +13967,220 @@ func _weekly_build_pages(from: int, to: int) -> Array:
 	return pages
 
 
+## --------------------------------------------------------------------------
+## v20：年报（年度小报告）
+##
+## 参考周报那张纸：复用 `_weekly` 面板与 `_weekly_*` 渲染，只加几种 kind（year_*）。
+## 内容按用户要求：这一年有多少心事、最早 / 最晚几点写下心事、每种心情颜色多少篇
+## + 一句暖心的话，最后放这张"城市的 3D 图片"，并能生成一个好友点开就能转着看的分享链接。
+## --------------------------------------------------------------------------
+var _report_mode := "week"
+var _year_year := 0
+var _year_shot_tex: Texture2D
+var _year_share_url := ""
+var _year_share_msg := ""
+var _year_share_busy := false
+
+
+## 某一年的本地时间范围 [1月1日 00:00, 次年1月1日 00:00)（unix 秒）
+func _year_range(year: int) -> Array:
+	var bias: int = int(Time.get_time_zone_from_system().get("bias", 0)) * 60
+	var a: int = int(Time.get_unix_time_from_datetime_dict({
+		"year": year, "month": 1, "day": 1, "hour": 0, "minute": 0, "second": 0})) - bias
+	var b: int = int(Time.get_unix_time_from_datetime_dict({
+		"year": year + 1, "month": 1, "day": 1, "hour": 0, "minute": 0, "second": 0})) - bias
+	return [a, b]
+
+
+func _yearly_build_pages(year: int) -> Array:
+	var r := _year_range(year)
+	var from := int(r[0])
+	var to := int(r[1])
+	var st := _weekly_stats(from, to)
+	var pages: Array = []
+	if int(st["total"]) <= 0:
+		pages.append({"kind": "year_empty", "year": year})
+		return pages
+	# 全年"最早 / 最晚几点写下心事"：按本地时间的当天第几秒比大小（跨零点不会错）
+	var earliest := -1
+	var latest := -1
+	var e_sec := 1 << 30
+	var l_sec := -1
+	for n in _notes:
+		var ts: int = int(n.get("ts", 0))
+		if ts < from or ts >= to:
+			continue
+		var so: int = _secs_of_day_l(ts)
+		if so < e_sec:
+			e_sec = so
+			earliest = ts
+		if so > l_sec:
+			l_sec = so
+			latest = ts
+	pages.append({"kind": "year_overview", "year": year, "total": int(st["total"]),
+		"colors": int(st["colors"]), "earliest": earliest, "latest": latest,
+		"from": from, "to": to})
+	for m in st["moods"]:
+		pages.append({"kind": "year_mood", "mood": int(m["mood"]), "count": int(m["count"]),
+			"first": int(m["first"]), "last": int(m["last"])})
+	var q := ""
+	if not WEEK_QUOTES.is_empty():
+		q = str(WEEK_QUOTES[randi() % WEEK_QUOTES.size()])
+	pages.append({"kind": "year_quote", "quote": q})
+	pages.append({"kind": "year_city", "year": year})
+	return pages
+
+
+## 拍一张当前城市的 3D 图（整张 SubViewport 裁中央 16:10，缩到 720 宽）
+func _yearly_capture_3d() -> Texture2D:
+	if _sub == null or _sub.get_texture() == null or DisplayServer.get_name() == "headless":
+		return null
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var img: Image = _sub.get_texture().get_image()
+	if img == null or img.is_empty():
+		return null
+	var sw: int = img.get_width()
+	var sh: int = img.get_height()
+	if sw < 16 or sh < 16:
+		return null
+	var ch: int = mini(sh, int(round(float(sw) * 0.625)))
+	var cy: int = clampi(sh / 2 - ch / 2, 0, maxi(0, sh - ch))
+	var cut: Image = img.get_region(Rect2i(0, cy, sw, ch))
+	if cut == null or cut.is_empty():
+		return null
+	if cut.get_width() > 720:
+		var nh: int = maxi(1, int(round(float(cut.get_height()) * 720.0 / float(cut.get_width()))))
+		cut.resize(720, nh, Image.INTERPOLATE_LANCZOS)
+	cut.convert(Image.FORMAT_RGB8)
+	return ImageTexture.create_from_image(cut)
+
+
+## 摊开年报：year = 0 就用今年
+func _show_yearly(year: int = 0) -> void:
+	if _weekly == null or not is_instance_valid(_weekly):
+		return
+	if year <= 0:
+		year = int(_local_dt(int(Time.get_unix_time_from_system()))["year"])
+	_year_year = year
+	_report_mode = "year"
+	_year_share_url = ""
+	_year_share_msg = ""
+	_year_share_busy = false
+	_year_shot_tex = null
+	_weekly_pages = _yearly_build_pages(year)
+	_weekly_title.text = "%d 年的小报告" % year
+	_weekly_sub.visible = true
+	_weekly_sub.text = "%d 年 1 月 1 日 – %d 年 12 月 31 日" % [year, year]
+	_weekly_render_cards()
+	_weekly.visible = true
+	_refresh_guide()
+	_year_shot_tex = await _yearly_capture_3d()
+	if _weekly.visible and _report_mode == "year" and _year_year == year:
+		_weekly_render_cards()
+
+
+func _yearly_showcase_payload() -> Dictionary:
+	var arr: Array = []
+	for n in _notes:
+		if arr.size() >= 900:
+			break
+		if typeof(n) != TYPE_DICTIONARY:
+			continue
+		var nd: Dictionary = n
+		if bool(nd.get("deleted", false)):
+			continue
+		arr.append({"x": int(nd.get("gx", 0)), "z": int(nd.get("gz", 0)),
+			"m": int(nd.get("mood", MoodPalette.Mood.NEUTRAL)), "p": int(nd.get("page", 0))})
+	var city_nm := "私人港湾"
+	if ACCOUNT.mode == "shared" and not ACCOUNT.shared_name.strip_edges().is_empty():
+		city_nm = ACCOUNT.shared_name.strip_edges()
+	return {"name": ACCOUNT.current, "city": city_nm, "year": _year_year, "notes": arr}
+
+
+func _yearly_rerender_bottom() -> void:
+	if _weekly == null or not _weekly.visible or _report_mode != "year":
+		return
+	_weekly_render_cards()
+	call_deferred("_yearly_scroll_bottom")
+
+
+func _yearly_scroll_bottom() -> void:
+	await get_tree().process_frame
+	if _weekly_scroll != null and is_instance_valid(_weekly_scroll):
+		var bar := _weekly_scroll.get_v_scroll_bar()
+		if bar != null:
+			_weekly_scroll.scroll_vertical = int(bar.max_value)
+
+
+func _yearly_do_share() -> void:
+	if _year_share_busy:
+		return
+	if _roadshow:
+		_toast("体验版不连服务器")
+		return
+	if not ACCOUNT.is_logged_in() or ACCOUNT.current.is_empty():
+		_toast("先登录再分享这座 3D 城")
+		return
+	_year_share_busy = true
+	_year_share_msg = "正在生成分享链接…"
+	_yearly_rerender_bottom()
+	_ensure_sync_node()
+	if _sync_node == null or not is_instance_valid(_sync_node):
+		_year_share_busy = false
+		_year_share_msg = "同步模块起不来，重启一下游戏再试"
+		_yearly_rerender_bottom()
+		return
+	if not _sync_node.has_method("publish_showcase"):
+		_year_share_busy = false
+		_year_share_msg = "服务器版本旧了：更新 harbor_server.py 之后才能分享"
+		_yearly_rerender_bottom()
+		return
+	var raw := ""
+	if _sync_url != null and is_instance_valid(_sync_url):
+		raw = _sync_url.text.strip_edges()
+	if raw.is_empty():
+		raw = _sync_url_ok if not _sync_url_ok.is_empty() else _sync_url_read()
+	var found: String = await _sync_discover(raw)
+	if not _year_share_busy:
+		return
+	if found.is_empty():
+		_year_share_busy = false
+		_year_share_msg = "连不上服务器：检查网络 / WiFi 之后再点一次"
+		_yearly_rerender_bottom()
+		return
+	_sync_node.configure(found)
+	_sync_node.publish_showcase(_yearly_showcase_payload())
+
+
+func _on_showcase_done(_id: String, url: String) -> void:
+	_year_share_busy = false
+	_year_share_url = url
+	_year_share_msg = "链接好了 —— 发给好友，点开就能拖动旋转看这座 3D 城"
+	_yearly_rerender_bottom()
+	if not url.is_empty():
+		_toast("分享链接生成好了（卡片上可以「复制链接」）")
+
+
+func _on_showcase_failed(msg: String) -> void:
+	_year_share_busy = false
+	_year_share_msg = "分享失败：%s" % msg
+	_yearly_rerender_bottom()
+
+
+func _yearly_copy_link() -> void:
+	if _year_share_url.is_empty():
+		return
+	DisplayServer.clipboard_set(_year_share_url)
+	_toast("3D 城链接已复制，去粘贴给好友吧")
+
+
 func _show_weekly_range(r: Array) -> void:
 	if _weekly == null or r.size() < 2:
 		return
 	var from := int(r[0])
 	var to := int(r[1])
+	_report_mode = "week"
 	_weekly_pages = _weekly_build_pages(from, to)
 	_weekly_title.text = "这周的小报告"
 	_weekly_sub.visible = true
@@ -13693,11 +14250,13 @@ const WEEKLY_MOOD_TINT := 0.55
 
 func _weekly_card_bg(d: Dictionary) -> Color:
 	match str(d.get("kind", "")):
-		"mood":
+		"mood", "year_mood":
 			var main: Color = MoodPalette.get_colors(int(d["mood"]))["main"]
 			return CARD.lerp(main, WEEKLY_MOOD_TINT)
-		"quote":
+		"quote", "year_quote":
 			return CARD.lerp(INK_SOFT, 0.10)
+		"year_city":
+			return CARD.lerp(Color(0.68, 0.80, 0.86), 0.30)
 		_:
 			return CARD
 
@@ -13772,6 +14331,80 @@ func _weekly_render_card(p: Dictionary) -> void:
 		"quote":
 			_weekly_add_text("最后，留一句别人写过的话给你。", 15, INK_SOFT)
 			_weekly_add_text(str(p.get("quote", "")), 22, INK)
+		# ---- v20：年报（年度小报告）的几种卡 ----
+		"year_empty":
+			_weekly_add_text("%d 年的港湾很安静，没有新的心事落下来。\n安静也是一种过法，不用解释。" % int(p.get("year", 0)),
+				16, INK_SOFT)
+		"year_overview":
+			_weekly_add_text("这一年共 %d 篇心事" % int(p["total"]), 32, INK)
+			_weekly_add_text("用到 %d 种心情颜色" % int(p["colors"]), 18, INK)
+			_weekly_add_text("最早 %s 写下　·　最晚 %s 写下" % [
+				_hhmm_l(int(p["earliest"])), _hhmm_l(int(p["latest"]))], 17, INK_SOFT)
+			_weekly_add_text("%d 年 1 月 1 日 – 12 月 31 日" % int(p.get("year", 0)), 13, INK_SOFT)
+		"year_mood":
+			var ym := int(p["mood"])
+			var ycol: Color = MoodPalette.get_colors(ym)["main"]
+			var yhead := HBoxContainer.new()
+			yhead.add_theme_constant_override("separation", 10)
+			_weekly_card_box.add_child(yhead)
+			var ydot := ColorRect.new()
+			ydot.color = ycol
+			ydot.custom_minimum_size = Vector2(22, 22)
+			ydot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			yhead.add_child(ydot)
+			var ynm := Label.new()
+			ynm.text = str(MoodPalette.MOOD_NAMES[ym])
+			ynm.add_theme_font_size_override("font_size", 26)
+			yhead.add_child(ynm)
+			_weekly_add_text("这一年写了 %d 篇" % int(p["count"]), 20, INK)
+			_weekly_add_text("最早 %s　·　最晚 %s" % [_hhmm_l(int(p["first"])),
+				_hhmm_l(int(p["last"]))], 17, INK_SOFT)
+			_weekly_add_text(str(WEEK_WARM.get(ym, "这一年辛苦了。")), 16, INK_SOFT)
+		"year_quote":
+			_weekly_add_text("这一年快翻完了，留一句别人写过的话给你。", 15, INK_SOFT)
+			_weekly_add_text(str(p.get("quote", "")), 22, INK)
+		"year_city":
+			_weekly_add_text("这一年，你的城长成了这样。", 20, INK)
+			if _year_shot_tex != null:
+				var shot := TextureRect.new()
+				shot.texture = _year_shot_tex
+				shot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				shot.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+				shot.custom_minimum_size = Vector2(_weekly_w - 46, 232)
+				shot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				_weekly_card_box.add_child(shot)
+			else:
+				_weekly_add_text("（这座 3D 城的图片这次没拍到：回城里再点一次年报试试）", 13, INK_SOFT)
+			_weekly_add_text("把这座 3D 城分享给好友 —— 好友点开链接，用手指拖动就能转着圈看它。", 15, INK_SOFT)
+			var yrow := HBoxContainer.new()
+			yrow.add_theme_constant_override("separation", 8)
+			_weekly_card_box.add_child(yrow)
+			var shb := Button.new()
+			shb.text = "重新生成链接" if not _year_share_url.is_empty() else "分享这座 3D 城"
+			shb.focus_mode = Control.FOCUS_NONE
+			shb.custom_minimum_size = Vector2(156, 42)
+			shb.add_theme_font_size_override("font_size", 14)
+			shb.disabled = _year_share_busy
+			shb.pressed.connect(_yearly_do_share)
+			yrow.add_child(shb)
+			if not _year_share_url.is_empty():
+				var cpb := Button.new()
+				cpb.text = "复制链接"
+				cpb.focus_mode = Control.FOCUS_NONE
+				cpb.custom_minimum_size = Vector2(96, 42)
+				cpb.add_theme_font_size_override("font_size", 14)
+				cpb.pressed.connect(_yearly_copy_link)
+				yrow.add_child(cpb)
+			if not _year_share_msg.is_empty():
+				_weekly_add_text(_year_share_msg, 13, INK_SOFT)
+			if not _year_share_url.is_empty():
+				var link := LineEdit.new()
+				link.text = _year_share_url
+				link.editable = false
+				link.select_all_on_focus = true
+				link.add_theme_font_size_override("font_size", 12)
+				link.custom_minimum_size = Vector2(_weekly_w - 46, 34)
+				_weekly_card_box.add_child(link)
 
 
 ## 现在摊开了几张卡 / 几条色带（验收用）。返回 [卡片数, 色带数]。
@@ -13832,6 +14465,15 @@ func _build_notes() -> void:
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_END
 	vbox.add_child(row)
+
+	var year_btn := Button.new()
+	year_btn.text = "今年年报"
+	year_btn.custom_minimum_size = Vector2(110, 44)
+	year_btn.focus_mode = Control.FOCUS_NONE
+	year_btn.pressed.connect(func():
+		_notes_panel.visible = false
+		_show_yearly(0))
+	row.add_child(year_btn)
 
 	var close := Button.new()
 	close.text = "收起"
@@ -15349,10 +15991,49 @@ func _build_nb_note_page() -> void:
 	close.pressed.connect(_close_nb_note_page)
 	page.add_child(close)
 
-	# 可滑动的一整页笔记（页脚留 46px 给「＋ 另起一张纸」）
+	# v20：年报入口（书页右上角 × 左边那枚小字）
+	var ybtn := Button.new()
+	ybtn.text = "年报 ›"
+	ybtn.tooltip_text = "这一年写下了多少心事、最早最晚几点写、各种心情的颜色，最后还有这座城的 3D 图"
+	ybtn.flat = true
+	ybtn.focus_mode = Control.FOCUS_NONE
+	ybtn.add_theme_font_size_override("font_size", 13)
+	ybtn.add_theme_color_override("font_color", SAGE_LO)
+	ybtn.position = Vector2(page_w - 106.0, 58.0)
+	ybtn.size = Vector2(66, 30)
+	ybtn.pressed.connect(func():
+		_close_nb_note_page()
+		_show_yearly(0))
+	page.add_child(ybtn)
+
+	# v20：搜索框 —— 书里这些心事里按文字 / 作者 / 心情搜（搜的时候跨所有纸）
+	var sb_search := StyleBoxFlat.new()
+	sb_search.bg_color = Color(1, 1, 1, 0.72)
+	sb_search.set_corner_radius_all(8)
+	sb_search.set_border_width_all(1)
+	sb_search.border_color = Color(0.78, 0.74, 0.64)
+	sb_search.set_content_margin_all(6)
+	_nb_search_text = ""
+	_nb_search_box = LineEdit.new()
+	_nb_search_box.name = "NbSearch"
+	_nb_search_box.placeholder_text = "🔍 搜心事（文字 / 作者 / 心情）"
+	_nb_search_box.clear_button_enabled = true
+	_nb_search_box.add_theme_stylebox_override("normal", sb_search)
+	_nb_search_box.add_theme_stylebox_override("focus", sb_search)
+	_nb_search_box.add_theme_stylebox_override("read_only", sb_search)
+	_nb_search_box.add_theme_font_size_override("font_size", 13)
+	_nb_search_box.add_theme_color_override("font_color", INK)
+	_nb_search_box.add_theme_color_override("font_placeholder_color", Color(0.52, 0.48, 0.40))
+	_nb_search_box.add_theme_color_override("caret_color", INK)
+	_nb_search_box.position = Vector2(10, 92)
+	_nb_search_box.size = Vector2(page_w - 20.0, 34.0)
+	_nb_search_box.text_changed.connect(_on_nb_search_changed)
+	page.add_child(_nb_search_box)
+
+	# 可滑动的一整页笔记（上面让出 38px 给搜索框；页脚留 46px 给「＋ 另起一张纸」）
 	var sc := ScrollContainer.new()
-	sc.position = Vector2(8, 56)
-	sc.size = Vector2(page_w - 16.0, page_h - 110.0)
+	sc.position = Vector2(8, 132)
+	sc.size = Vector2(page_w - 16.0, page_h - 186.0)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_make_touch_scroll(sc)
 	page.add_child(sc)
@@ -15420,6 +16101,8 @@ func _close_nb_note_page() -> void:
 	if _nb_book_menu != null and is_instance_valid(_nb_book_menu):
 		_nb_book_menu.queue_free()
 	_nb_book_menu = null
+	_nb_search_text = ""
+	_nb_search_box = null
 	# 兜底：万一哪条路径让"书里看的纸"和"场景里的纸"错开了，关页时补上
 	if _book_page != _page:
 		var target := clampi(_book_page, 0, _page_count - 1)
@@ -15439,6 +16122,11 @@ func _nb_page_step(step: int) -> void:
 	if _page_count <= 1:
 		_toast("只有一张纸 —— 书页底下「＋ 另起一张纸」可以再加一张")
 		return
+	# 翻纸就退出搜索，回到正常的按纸看
+	if not _nb_search_text.is_empty():
+		_nb_search_text = ""
+		if _nb_search_box != null and is_instance_valid(_nb_search_box):
+			_nb_search_box.text = ""
 	_book_page = wrapi(_book_page + step, 0, _page_count)
 	# 先真的把城换掉：书页是半盖着屏幕的，左右两边能看见后面的地，
 	# 所以翻过去的一瞬间，湖、草木、房子都换了 —— 这就是"翻纸"本身。
@@ -15447,15 +16135,47 @@ func _nb_page_step(step: int) -> void:
 	_nb_page_refresh()
 
 
+## v20：书页搜索框改了字 → 重画列表（空 = 回到按纸翻）
+func _on_nb_search_changed(t: String) -> void:
+	_nb_search_text = t
+	_nb_page_refresh()
+
+
+## 一条心事能不能被搜索词命中：文字 / 作者 / 心情名 / 日期（YYYY-MM-DD）都算
+func _nb_note_match(n: Dictionary, q: String) -> bool:
+	if q.is_empty():
+		return true
+	var text := str(n.get("text", "")).to_lower()
+	if text.find(q) >= 0:
+		return true
+	var who := str(n.get("by", "")).to_lower()
+	if who.find(q) >= 0:
+		return true
+	var mood := int(n.get("mood", MoodPalette.Mood.NEUTRAL))
+	var mname := str(MoodPalette.MOOD_NAMES.get(mood, "")).to_lower()
+	if mname.find(q) >= 0:
+		return true
+	var d := _local_dt(int(n.get("ts", 0)))
+	var date_s := "%04d-%02d-%02d" % [int(d.get("year", 0)), int(d.get("month", 0)), int(d.get("day", 0))]
+	if date_s.find(q) >= 0:
+		return true
+	return false
+
+
 func _nb_page_refresh() -> void:
 	if _nb_page_list == null or not is_instance_valid(_nb_page_list):
 		return
 	_book_page = clampi(_book_page, 0, maxi(_page_count - 1, 0))
+	var q := _nb_search_text.strip_edges().to_lower()
+	var searching := not q.is_empty()
 	if _nb_page_meta != null:
-		var map_name := "第 %d / %d 张纸" % [_book_page + 1, _page_count]
-		if _book_page == _page:
-			map_name += "　·　正在看"
-		_nb_page_meta.text = map_name
+		if searching:
+			_nb_page_meta.text = "搜索中"
+		else:
+			var map_name := "第 %d / %d 张纸" % [_book_page + 1, _page_count]
+			if _book_page == _page:
+				map_name += "　·　正在看"
+			_nb_page_meta.text = map_name
 	# 只有一张纸时按钮不禁用（禁用后 flat 按钮的字会整块消失），
 	# 改成半透明 + 点了给一句提示
 	if _nb_prev_btn != null:
@@ -15478,7 +16198,11 @@ func _nb_page_refresh() -> void:
 
 	var rows: Array = []
 	for n in _notes:
-		if int(n.get("page", 0)) == _book_page:
+		if searching:
+			# 搜索时跨所有纸找：只要这条心事命中就列出来
+			if not bool(n.get("deleted", false)) and _nb_note_match(n, q):
+				rows.append(n)
+		elif int(n.get("page", 0)) == _book_page:
 			rows.append(n)
 	# 新的在上面
 	rows.sort_custom(func(a, b): return int(a.get("ts", 0)) > int(b.get("ts", 0)))
@@ -15486,15 +16210,18 @@ func _nb_page_refresh() -> void:
 	# v14：教程参观共建港湾时，书页最上面挂一张「示例笔记」卡片
 	# （不生成房子、不代表任何好友，只用来试点赞 / 留言）
 	_nb_demo_card = null
-	if ACCOUNT.mode == "shared" and (community.tut_shared == 9 or community.tut_shared == 10):
+	if not searching and ACCOUNT.mode == "shared" and (community.tut_shared == 9 or community.tut_shared == 10):
 		var dcard := _make_note_card(_demo_note(), _nb_page_list.custom_minimum_size.x, false)
 		_nb_demo_card = dcard
 		_nb_page_list.add_child(dcard)
 
 	if rows.is_empty():
-		if _nb_demo_card == null:
-			var empty := Label.new()
+		var empty := Label.new()
+		if searching:
+			empty.text = "没有找到包含「%s」的心事。\n换个词试试：文字、作者、心情（如「喜悦」）或日期（2026-12）。" % _nb_search_text.strip_edges()
+		else:
 			empty.text = "这张纸上还没有笔记。\n回到城里写一条，这里就有东西可翻了。"
+		if _nb_demo_card == null:
 			empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			empty.add_theme_font_size_override("font_size", 15)
 			empty.add_theme_color_override("font_color", INK_SOFT)
@@ -15502,6 +16229,8 @@ func _nb_page_refresh() -> void:
 			_nb_page_list.add_child(empty)
 			return
 	else:
+		if searching and _nb_page_meta != null:
+			_nb_page_meta.text = "找到 %d 条" % rows.size()
 		for n in rows:
 			_nb_page_list.add_child(_make_note_card(n, _nb_page_list.custom_minimum_size.x, false))
 
@@ -22096,6 +22825,68 @@ func _joint_pick_panel(parent: VBoxContainer) -> Control:
 		func(): _joint_show("enter"), "先登录再进港湾")
 	row.add_child(_joint_opt_enter)
 
+	# v20：搜索引擎 —— 想找一座城、或只记得城里某位好友的昵称，都能搜。
+	# 问的是服务器（GET /search?q=）；搜出来点「进这座城」直接进港。
+	var srow := HBoxContainer.new()
+	srow.add_theme_constant_override("separation", 6)
+	srow.custom_minimum_size = Vector2(colw, 0)
+	srow.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	p.add_child(srow)
+	var ssb := StyleBoxFlat.new()
+	ssb.bg_color = Color(1, 1, 1, 0.78)
+	ssb.set_corner_radius_all(8)
+	ssb.set_border_width_all(1)
+	ssb.border_color = Color(0.80, 0.76, 0.66)
+	ssb.set_content_margin_all(6)
+	_joint_search_edit = LineEdit.new()
+	_joint_search_edit.name = "JointSearch"
+	_joint_search_edit.placeholder_text = "🔍 搜港湾名称 / 好友昵称"
+	_joint_search_edit.clear_button_enabled = true
+	_joint_search_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_joint_search_edit.custom_minimum_size = Vector2(0, 34)
+	_joint_search_edit.add_theme_stylebox_override("normal", ssb)
+	_joint_search_edit.add_theme_stylebox_override("focus", ssb)
+	_joint_search_edit.add_theme_stylebox_override("read_only", ssb)
+	_joint_search_edit.add_theme_font_size_override("font_size", 13)
+	_joint_search_edit.add_theme_color_override("font_color", INK)
+	_joint_search_edit.add_theme_color_override("font_placeholder_color", Color(0.52, 0.48, 0.40))
+	_joint_search_edit.add_theme_color_override("caret_color", INK)
+	_joint_search_edit.text_submitted.connect(func(_t: String): _joint_do_search())
+	srow.add_child(_joint_search_edit)
+	_joint_search_btn = Button.new()
+	_joint_search_btn.text = "搜索"
+	_joint_search_btn.focus_mode = Control.FOCUS_NONE
+	_joint_search_btn.custom_minimum_size = Vector2(70, 34)
+	_joint_search_btn.add_theme_font_size_override("font_size", 13)
+	_blue_note_btn(_joint_search_btn, 8.0)
+	_joint_search_btn.add_theme_color_override("font_color", Color(0.16, 0.24, 0.34))
+	_joint_search_btn.add_theme_color_override("font_hover_color", Color(0.10, 0.17, 0.26))
+	_joint_search_btn.add_theme_color_override("font_pressed_color", Color(0.10, 0.17, 0.26))
+	_joint_search_btn.pressed.connect(_joint_do_search)
+	srow.add_child(_joint_search_btn)
+
+	_joint_search_status = Label.new()
+	_joint_search_status.add_theme_font_size_override("font_size", 12)
+	_joint_search_status.add_theme_color_override("font_color", INK_SOFT)
+	_joint_search_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_joint_search_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_joint_search_status.custom_minimum_size = Vector2(colw, 0)
+	_joint_search_status.visible = false
+	p.add_child(_joint_search_status)
+
+	_joint_search_scroll = ScrollContainer.new()
+	_joint_search_scroll.custom_minimum_size = Vector2(colw, 0)
+	_joint_search_scroll.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_joint_search_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_joint_search_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_joint_search_scroll.visible = false
+	p.add_child(_joint_search_scroll)
+	_make_touch_scroll(_joint_search_scroll)
+	_joint_search_list = VBoxContainer.new()
+	_joint_search_list.add_theme_constant_override("separation", 6)
+	_joint_search_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_joint_search_scroll.add_child(_joint_search_list)
+
 	# 我的共建港湾：这是"我进过的城"，不是"服务器上所有的城"。
 	# 它装在一条竖滚动条里，高度封顶 ~2 行 —— 名单长到十座也不会把这一页
 	# 顶出手机屏（用户截图里的老毛病）。滚不动的时候（0~2 座）高度就收到内容那么高，
@@ -23077,11 +23868,27 @@ func _sync_probe_ready() -> HTTPRequest:
 
 ## 依次探候选地址的 /health，第一个通的就记住（写回 sync_url.txt）并返回；
 ## 一个都不通返回 ""。这样端口填错/换了端口也能自己找到服务器。
+## 强清掉卡住的 / 过期的探测（切后台回来、网络切换、超时看门狗都走这里）。
+## 连同 HTTPRequest 一起换新：旧连接上挂着的 request_completed 再也不会有回音。
+func _sync_probe_reset(why: String = "") -> void:
+	if why != "":
+		print("SYNC 探测强制重置：%s" % why)
+	_sync_probe_busy = false
+	_sync_probe_gen += 1
+	_sync_probe_started_ms = 0
+	if _sync_probe_http != null and is_instance_valid(_sync_probe_http):
+		_sync_probe_http.queue_free()
+		_sync_probe_http = null
+
+
 func _sync_discover(raw: String = "") -> String:
 	if _sync_probe_busy:
 		print("SYNC 探测跳过：上一次探测还在路上")
 		return ""
 	_sync_probe_busy = true
+	_sync_probe_gen += 1
+	var gen := _sync_probe_gen
+	_sync_probe_started_ms = Time.get_ticks_msec()
 	var urls := _sync_url_candidates(raw)
 	# v18：云端地址 / 手机端上，本机回环 127.0.0.1:8000 / 8099 不可能是服务端 ——
 	# 以前云端 /health 头一次超时一次，还要白等这两个候选各 5 秒（一共 10 秒）才重试
@@ -23097,7 +23904,11 @@ func _sync_discover(raw: String = "") -> String:
 	var found := ""
 	# 弱网 / 云端网关冷启动时头一次 /health 可能超时、第二次就通 —— 整轮再试一遍
 	for attempt in 2:
+		if gen != _sync_probe_gen:
+			return ""
 		for u in urls:
+			if gen != _sync_probe_gen:
+				return ""
 			# 云托管分享链接带 ?sharecode=…：探 /health 时也得带上（<base>/health?sharecode=…）
 			var probe_url := str(u)
 			var qi := probe_url.find("?")
@@ -23109,6 +23920,8 @@ func _sync_discover(raw: String = "") -> String:
 			if err != OK:
 				continue
 			var r: Array = await probe.request_completed
+			if gen != _sync_probe_gen:
+				return ""
 			if int(r[0]) != HTTPRequest.RESULT_SUCCESS or int(r[1]) != 200:
 				continue
 			var body: PackedByteArray = r[3]
@@ -23119,7 +23932,10 @@ func _sync_discover(raw: String = "") -> String:
 		if not found.is_empty() or attempt == 1:
 			break
 		await get_tree().create_timer(0.45).timeout
+		if gen != _sync_probe_gen:
+			return ""
 	_sync_probe_busy = false
+	_sync_probe_started_ms = 0
 	print("SYNC 探测结果 %s → %s" % [urls, found if not found.is_empty() else "一个都不通"])
 	if not found.is_empty():
 		_sync_url_write(found)
@@ -23160,6 +23976,18 @@ func _ensure_sync_node() -> void:
 		_sync_node.connect("created", _on_harbor_created)
 	if _sync_node.has_signal("harbor_found"):
 		_sync_node.connect("harbor_found", _on_harbor_found)
+	# v20：共建港湾搜索 / 登录使用上报
+	if _sync_node.has_signal("search_arrived"):
+		_sync_node.connect("search_arrived", _on_harbor_search)
+	if _sync_node.has_signal("search_failed"):
+		_sync_node.connect("search_failed", _on_harbor_search_failed)
+	if _sync_node.has_signal("visit_done"):
+		_sync_node.connect("visit_done", _on_visit_done)
+	# v20：年报 3D 城的分享链接
+	if _sync_node.has_signal("showcase_done"):
+		_sync_node.connect("showcase_done", _on_showcase_done)
+	if _sync_node.has_signal("showcase_failed"):
+		_sync_node.connect("showcase_failed", _on_showcase_failed)
 	# 在线名单（这一轮新加；旧版脚本没有它，连不上就只是不亮小点）
 	if _sync_node.has_signal("presence"):
 		_sync_node.connect("presence", _on_sync_presence)
@@ -23332,6 +24160,7 @@ func _on_sync_pong(info: Dictionary) -> void:
 	if _sync_go != null and is_instance_valid(_sync_go):
 		_sync_go.disabled = not ACCOUNT.is_logged_in()
 	_sync_again.disabled = true
+	_report_visit()
 
 
 ## 从 http://host:port/... 里取出 host（用来认"这是不是本机地址"）
@@ -23408,6 +24237,9 @@ func _sync_check_cloud() -> void:
 		return
 	var urls := _sync_url_candidates(raw)
 	_sync_probe_busy = true
+	_sync_probe_gen += 1
+	var gen := _sync_probe_gen
+	_sync_probe_started_ms = Time.get_ticks_msec()
 	_sync_set_status("正在检查服务器 /health …")
 	var probe := _sync_probe_ready()
 	var last_err := ""
@@ -23425,6 +24257,8 @@ func _sync_check_cloud() -> void:
 			last_err = "请求发不出去（%d）" % err
 			continue
 		var r: Array = await probe.request_completed
+		if gen != _sync_probe_gen:
+			return
 		if int(r[0]) != HTTPRequest.RESULT_SUCCESS:
 			last_err = "连不上 / 超时"
 			continue
@@ -23443,6 +24277,7 @@ func _sync_check_cloud() -> void:
 		else:
 			last_err = "HTTP %d" % code
 	_sync_probe_busy = false
+	_sync_probe_started_ms = 0
 	if not hit.is_empty():
 		_sync_url_write(hit)
 		if _sync_url != null and is_instance_valid(_sync_url):
@@ -23494,6 +24329,7 @@ func _on_sync_joined(_since: int, members: Array) -> void:
 		# v10：进港后的第一次拉取走整份快照（全量对账），把本地陈旧副本一次换干净
 		_sync_node.pull(0, true)
 	_push_my_avatar()
+	_report_visit()
 	# v18：聊天抽屉的可见性 / 内容跟着"连上了"更新；刚才没连上时攒下的那句这时发出去
 	_chat_refresh_visible()
 	if _chat_open:
@@ -25453,6 +26289,14 @@ func _schedule_sync_retry() -> void:
 
 
 func _tick_sync_retry(delta: float) -> void:
+	# v20 看门狗：手机切后台 / 切网时，挂在旧连接上的 HTTPRequest 可能永远等不到回音，
+	# 以前 _sync_probe_busy 就一直卡在 true —— 之后每次连接都"跳过"，只能重启应用。
+	# 超过 13 秒还没结果（一次探测最坏也就 5s×2）就直接换掉这个探针。
+	if _sync_probe_busy and _sync_probe_started_ms > 0 \
+			and Time.get_ticks_msec() - _sync_probe_started_ms > 13000:
+		_sync_probe_reset("探测超时卡住")
+	if _sync_node != null and is_instance_valid(_sync_node):
+		_sync_node.watchdog(19000)
 	if _sync_retry_cd <= 0.0:
 		return
 	if not ACCOUNT.is_logged_in():
@@ -25895,6 +26739,195 @@ func _open_new_shared_form() -> void:
 	if community.tut_shared == 3:
 		_tour_set(4)
 	_refresh_guide()
+
+
+## v20：共建港湾搜索引擎 —— 点「搜索」/ 键盘回车
+func _joint_do_search() -> void:
+	if _joint_search_edit == null or not is_instance_valid(_joint_search_edit):
+		return
+	if not ACCOUNT.is_logged_in():
+		_toast("先登录再搜索共建港湾")
+		return
+	var qtext := _joint_search_edit.text.strip_edges()
+	if qtext.is_empty():
+		_toast("先输入港湾名称、好友昵称或 6 位代号")
+		return
+	if _roadshow:
+		_toast("体验版不连服务器")
+		return
+	_ensure_sync_node()
+	if _sync_node == null or not is_instance_valid(_sync_node):
+		_toast("同步模块起不来，重启一下游戏")
+		return
+	if not _sync_node.has_method("search_harbors"):
+		_joint_search_show_msg("服务器版本旧了：更新 harbor_server.py 后才能搜索", true)
+		return
+	if _joint_search_busy:
+		return
+	_joint_search_busy = true
+	_joint_search_q = qtext
+	if _joint_search_btn != null and is_instance_valid(_joint_search_btn):
+		_joint_search_btn.disabled = true
+	_joint_search_show_msg("正在搜索「%s」…" % qtext, false)
+	var raw := ""
+	if _sync_url != null and is_instance_valid(_sync_url):
+		raw = _sync_url.text.strip_edges()
+	if raw.is_empty():
+		raw = _sync_url_ok if not _sync_url_ok.is_empty() else _sync_url_read()
+	var found: String = await _sync_discover(raw)
+	if not _joint_search_busy:
+		return
+	if found.is_empty():
+		_joint_search_busy = false
+		if _joint_search_btn != null and is_instance_valid(_joint_search_btn):
+			_joint_search_btn.disabled = false
+		_joint_search_show_msg("没找到服务器（检查网络 / WiFi 后再试一次）", true)
+		return
+	_sync_node.configure(found)
+	_sync_node.search_harbors(qtext)
+
+
+func _joint_search_show_msg(text: String, bad: bool) -> void:
+	if _joint_search_status == null or not is_instance_valid(_joint_search_status):
+		return
+	_joint_search_status.visible = true
+	_joint_search_status.text = text
+	_joint_search_status.add_theme_color_override("font_color",
+		Color(0.72, 0.30, 0.24) if bad else INK_SOFT)
+
+
+func _joint_search_clear() -> void:
+	if _joint_search_list == null or not is_instance_valid(_joint_search_list):
+		return
+	for c in _joint_search_list.get_children():
+		_joint_search_list.remove_child(c)
+		c.queue_free()
+
+
+## 服务器回来了：把搜到的城建行（城名 / 代号 / 成员 / 心事数 + 「进这座城」）
+func _on_harbor_search(harbors: Array, qtext: String) -> void:
+	_joint_search_busy = false
+	if _joint_search_btn != null and is_instance_valid(_joint_search_btn):
+		_joint_search_btn.disabled = false
+	_joint_search_clear()
+	if _joint_search_list == null or not is_instance_valid(_joint_search_list):
+		return
+	if harbors.is_empty():
+		_joint_search_show_msg("没有搜到和「%s」匹配的港湾 —— 换城名、好友昵称或代号再试" % qtext, true)
+		if _joint_search_scroll != null and is_instance_valid(_joint_search_scroll):
+			_joint_search_scroll.visible = false
+		return
+	_joint_search_show_msg("搜到 %d 座港湾（港湾名 / 好友昵称含「%s」）· 点进去就能进港" % [harbors.size(), qtext], false)
+	for h in harbors:
+		if typeof(h) == TYPE_DICTIONARY:
+			_joint_search_list.add_child(_joint_search_row(h))
+	if _joint_search_scroll != null and is_instance_valid(_joint_search_scroll):
+		_joint_search_scroll.visible = true
+		var want: float = _joint_search_list.get_combined_minimum_size().y
+		_joint_search_scroll.custom_minimum_size = Vector2(_start_col_w(508), clampf(want, 0.0, 230.0))
+	_refresh_guide()
+
+
+func _on_harbor_search_failed(msg: String) -> void:
+	_joint_search_busy = false
+	if _joint_search_btn != null and is_instance_valid(_joint_search_btn):
+		_joint_search_btn.disabled = false
+	_joint_search_show_msg("搜索失败：%s" % msg, true)
+
+
+## 搜索结果的一行：一张小卡片 —— 城名 + 代号/人数/心事 + 成员名单 + 「进这座城」
+func _joint_search_row(h: Dictionary) -> Control:
+	var code := _joint_norm(str(h.get("code", "")))
+	var nm := str(h.get("name", "共建港湾"))
+	var members: Array = []
+	var rawm: Variant = h.get("members", [])
+	if typeof(rawm) == TYPE_ARRAY:
+		members = rawm
+	var pcn := PanelContainer.new()
+	var wide := _start_col_w(508) - 16.0
+	pcn.custom_minimum_size = Vector2(wide, 0)
+	pcn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pcn.mouse_filter = Control.MOUSE_FILTER_STOP
+	var sb := _flat(Color(1, 1, 1, 0.82), 10, 1, Color(0.84, 0.80, 0.72))
+	sb.set_content_margin_all(9)
+	pcn.add_theme_stylebox_override("panel", sb)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pcn.add_child(row)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 1)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(v)
+	var t := Label.new()
+	t.text = nm
+	t.add_theme_font_size_override("font_size", 15)
+	t.add_theme_color_override("font_color", INK)
+	t.clip_text = true
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(t)
+	var names: Array = []
+	for m in members:
+		names.append(str(m))
+	var meta := Label.new()
+	meta.text = "代号 %s · %d 人 · %d 条心事" % [code, members.size(), int(h.get("notes", 0))]
+	meta.add_theme_font_size_override("font_size", 11)
+	meta.add_theme_color_override("font_color", SAGE_LO)
+	meta.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(meta)
+	if not names.is_empty():
+		var who := Label.new()
+		who.text = " · ".join(PackedStringArray(names))
+		who.add_theme_font_size_override("font_size", 11)
+		who.add_theme_color_override("font_color", INK_SOFT)
+		who.clip_text = true
+		who.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		v.add_child(who)
+	var go := Button.new()
+	go.text = "进这座城"
+	go.focus_mode = Control.FOCUS_NONE
+	go.custom_minimum_size = Vector2(76, 34)
+	go.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	go.add_theme_font_size_override("font_size", 12)
+	_blue_note_btn(go, 10.0)
+	go.add_theme_color_override("font_color", Color(0.16, 0.24, 0.34))
+	go.add_theme_color_override("font_hover_color", Color(0.10, 0.17, 0.26))
+	go.add_theme_color_override("font_pressed_color", Color(0.10, 0.17, 0.26))
+	go.pressed.connect(func(): _joint_enter_code_of(code, nm, members, str(h.get("by", ""))))
+	row.add_child(go)
+	return pcn
+
+
+## v20：登录使用应用上报（每个账号每次开应用报一次）—— 后端据此统计"私人港湾 / 登录用户"。
+## 失败静默；下次连上再报。
+func _report_visit() -> void:
+	if _roadshow or not ACCOUNT.is_logged_in() or _visit_busy:
+		return
+	var who := ACCOUNT.current
+	if who.is_empty() or _visit_sent_for == who:
+		return
+	if OS.get_cmdline_user_args().size() > 0:
+		return
+	_ensure_sync_node()
+	if _sync_node == null or not is_instance_valid(_sync_node):
+		return
+	if not _sync_node.has_method("visit"):
+		return
+	var base := _sync_url_ok if not _sync_url_ok.is_empty() else _sync_url_read()
+	if _sync_node.base_url.is_empty() and not base.is_empty():
+		_sync_node.configure(base)
+	if _sync_node.base_url.is_empty():
+		return
+	_visit_busy = true
+	var ver := str(ProjectSettings.get_setting("application/config/version", "1.0.7"))
+	_sync_node.visit(who, _notes.size(), OS.get_name(), ver)
+
+
+func _on_visit_done(total: int) -> void:
+	_visit_busy = false
+	if total >= 0:
+		_visit_sent_for = ACCOUNT.current
 
 
 ## 按当前账号刷新共建城列表（重进这一页、新建完一座、进港之后都要刷）
@@ -28106,7 +29139,7 @@ func _cloud_apply_blob(blob: String, ask: bool) -> void:
 		_cloud_acct = acct2
 		_cloud_acct_save()
 		_cloud_last_sig = str(acct2["sig"])
-		_toast("已从云端恢复 %d 个文件" % int(ap.get("files", 0)))
+		_toast("已从云端恢复 %d 个文件（私人港湾 + 共建港湾）" % int(ap.get("files", 0)))
 		# 回到私人港湾并重载，读到的就是刚写回去的存档
 		ACCOUNT.reopen_ahead = false
 		ACCOUNT.use_private()
@@ -28145,6 +29178,36 @@ func _cloud_sig() -> String:
 			sz = int(f.get_length())
 			f.close()
 		parts.append("%s|%d|%d" % [s.get_file(), sz, FileAccess.get_modified_time(s)])
+	# v20：共建港湾的数据也在云备份里 —— 指纹把它们一起算上，
+	# 在共建城里写了心事 / 改了自己的城，20 秒内就会自动备份上去。
+	var sl := "user://shared/list.json"
+	if FileAccess.file_exists(sl):
+		var szl := 0
+		var fl := FileAccess.open(sl, FileAccess.READ)
+		if fl != null:
+			szl = int(fl.get_length())
+			fl.close()
+		parts.append("list.json|%d|%d" % [szl, FileAccess.get_modified_time(sl)])
+	for rec in Account.shared_for(ACCOUNT.current):
+		if typeof(rec) != TYPE_DICTIONARY:
+			continue
+		var sid := str((rec as Dictionary).get("id", ""))
+		if sid.is_empty():
+			continue
+		var sf: Array = []
+		CloudApi._dir_files("user://shared/" + sid, sf)
+		sf.sort()
+		for p2 in sf:
+			var s2 := str(p2)
+			if s2.ends_with(".prev"):
+				continue
+			var f2 := FileAccess.open(s2, FileAccess.READ)
+			var sz2 := 0
+			if f2 != null:
+				sz2 = int(f2.get_length())
+				f2.close()
+			parts.append("%s/%s|%d|%d" % [sid, s2.get_file(), sz2,
+				FileAccess.get_modified_time(s2)])
 	return ";".join(parts)
 
 

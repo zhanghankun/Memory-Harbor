@@ -32,3 +32,15 @@ deploy/harbor-cloud/harbor.db*
 deploy/harbor-cloud/token.txt
 deploy/harbor-cloud/admin_key.txt
 deploy/harbor-cloud/__pycache__/
+
+# ---- 临时目录 / 本地探针 / 数据库 / 压缩包 ----
+.tmp_v21/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.zip
+*.rar
+*.7z
+_probe_*.gd
+

@@ -1,5 +1,10 @@
 # 记忆港湾 · Memory Harbor
 
+> **版权与授权（重要）**：© 2026 张翰堃（追花开 / Zhang Hankun）。**All rights reserved.**
+> 本仓库公开源码仅用于展示与查阅，**不是开源软件** —— 未授予任何开源许可，未经作者书面许可，
+> 不得复制、修改、改编、分发、商用或上架应用商店。权属声明见 [`LICENSE`](LICENSE) / [`NOTICE`](NOTICE)，
+> 第三方组件（Godot · 霞鹜文楷 · 思源黑体 · Noto Emoji）许可见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)。
+
 > 把写下的心事，落成一栋房子；把很多栋房子，住成一座只属于你的纸上小镇。
 
 ![口袋城市全景](dist/preview/10_纸面全景.png)
@@ -11,10 +16,10 @@
 | 项 | 数字 |
 | --- | --- |
 | 引擎 | Godot 4.7.2（gl_compatibility） |
-| 源码 | 52 个 GDScript 脚本，约 7.3 万行（主场景 `main.gd` 约 2.8 万行） |
+| 源码 | 54 个 GDScript 脚本，约 8.1 万行（主场景 `main.gd` 约 3.1 万行） |
 | 可玩内容 | 12 种功能建筑各带一个小游戏（共 13 个：邮局分私人/共建两套）、31 种装饰（5 个套装）、数条故事线 |
-| 自动验收 | 42 个 `--*test` 命令行钩子，全部 `--headless` 可跑 |
-| 历程截图 | `dist/preview/` 里 390 张真机渲染图，全部由游戏自己拍 |
+| 自动验收 | 46 个 `--*test` 命令行钩子，全部 `--headless` 可跑（`--perftest` 要真窗口） |
+| 历程截图 | `dist/preview/` 里 391 张真机渲染图，全部由游戏自己拍 |
 | 平台 | Android / Windows / Web |
 
 这份 README 不讲接口，只讲一件事：**它是怎么从零走到今天的**。每一节都是当时真实遇到的一个问题、和一次当时以为够好了的尝试。
@@ -33,6 +38,17 @@
 - 12-05 起 · 共建港湾：一个人写是日记，两个人写是城
 - 12-20 · HarborLife：让城里有「日子」
 - 12-21 · 明信片改版与一次性能体检
+- 12-22 · 小任务、离开港湾时的两句话、手机号云同步与隐私守则
+- 12-23 · 云同步自动连、群聊式点赞留言赠送、圣诞树常驻小礼物
+- 12-24 · 个人页减法、报纸风周报、完整新手教程（私人 → 共建参观）与节日祝福卡片（v14）
+- 12-24 · 个人页按钮全蓝纸条 / 删试提醒与导日志、小任务卡去掉搬家拆掉；用户版与开发版分目录打包（v15）
+- 12-24 晚 · 共建旧昵称笔记可改、后端 v14 增长曲线/反馈滑动、路演体验版二维码、放置卡顿优化与公共建筑补窗（v16）
+- 12-24 深夜 · 新手教程遮挡/错位修复、网页版密码输入与竖屏画幅/3D 气泡字体修复、体验版免登录直达选择页开始教程（v17）
+- 12-25 · 共建港湾非发起人聊天修复：成员没连上时自动重连 + 攒句连上即发、探测不再白等回环、发起人误判与全量拉取最旧 200 条聊天（v18）
+- 12-25 · 扫码体验点「落成一栋房子」卡死修复：竖屏画幅改按浏览器视口宽度判定（键盘弹出/重载不再切回 KEEP）、引导卡片每帧兜底避让目标（v18b / 1.0.4）
+- 12-25 下午 · 新手教程后半段接不上修复：教程进度改存账号级文件（进共建港湾不再从 1/10 重开、回私人港湾能弹最后细则/欢迎页）、参观第 7 步「下一条」不再被聊天面板吃掉（v18c / 1.0.5）
+- 12-26 · 送好友的装饰摆进共建港湾（聊天 kind=decor 全城广播 + 确定性落格，双方/全员可见）、书角与笔记本卡片的他人留言/更新红点、权属方案 A（NOTICE / THIRD-PARTY-NOTICES / git 初始提交）（v19 / 1.0.6）
+- 12-27 · 后端 v15「私人港湾 / 登录即新用户」口径与看板曲线、绑定手机号后云端同包含共建港湾、**年报**（全年篇数 / 最早最晚 / 各心情颜色 + 暖心话 + 城市 3D 截图 + 好友可拖动旋转的分享页）、书页搜索与共建港湾搜索引擎、手机切回前台立刻重连 + 探测/请求看门狗、铺路让草木让位（v20 / 1.0.7）
 - 工具箱：怎么跑、怎么测、怎么出图
 - 文档地图
 
@@ -199,6 +215,174 @@ godot --path src -- --demo --nocele --perftest=6
 
 > 老实说：这台机器是核显 + 共享虚拟显示，跑测时 CPU 还被别的进程占着 30~50%，帧率数字噪声非常大（同一份代码两次测能差 2 倍）。所以这里更信 draw calls 和同环境 A/B 对比：同一次对照里，关掉合批 7025 draws / 12.9 fps，开合批 2363 draws / 21.7 fps。详细记录在 `docs/performance.md`。
 
+## 12-22 · 小任务、离开港湾时的两句话、手机号云同步与隐私守则
+
+![底栏多了一个「小任务」](dist/preview/task_bar.png)
+![花园的任务卡](dist/preview/task_card.png)
+
+这一轮从一句「花园现在点击不弹出任务提示了」开始。查下去不是花园坏了：花园头顶常驻着「还有任务可以完成！」那颗气泡，而 `_click()` 的第一件事是 `SAY_BUBBLE.dismiss_all()` —— 收掉一颗气泡就 `return` 了，所以点花园只收气泡、不开卡。修法很小：确认点的是花园，就把气泡收掉继续往下走，走到 `_garden_talk(g)`。顺手在底栏加了第五个入口「小任务」（`sprout` 图标），点开和点花园是同一张卡；还没有花园时它会告诉你先去「装饰」里兑换一座。
+
+**离开港湾回码头，说两句话**（12-22 晚改版：可写、可跳过，私人 / 共建各问一次）：
+
+![离开港湾后的反馈卡](dist/preview/feedback_card.png)
+
+- 触发点从「退出港湾」挪到了**离开任何港湾回到码头（选港湾那一页）**的时候：`_leave_harbor()`（点顶栏身份纸条、点自己的成员纸条、安卓返回键、电脑点 X）先把「待问」记到 `user://feedback_ask.json`，重载回码头后 `_maybe_show_return_feedback()` 弹出卡片；哪个模式问过写进 `user://feedback_asked.json`（私人、共建**各一次**，之后不再弹）。
+- 关窗（X）与安卓返回键不再直接退：`auto_accept_quit` / `quit_on_go_back` 设成 false，由 `_notification` 接管 —— 还在港湾里先回码头（第一次会弹反馈卡），在码头或该模式已经问过才真的退出；安卓返回键在港湾里先关面板，没有面板就回码头。
+- 「退出港湾」（从名单里划掉一座城）不再弹卡 —— 人本来就在码头。个人页另有一颗 **「✉ 给作者反馈」**，随时可写（`kind=profile`），作者后台一样能看到。
+- 发不出去就进本地待发队列（`user://feedback_pending.json`，最多 50 条），下次启动、且用户已经同意过隐私守则时补发。
+- 服务端 v11 新开 `feedback` 表，看板顶部多一块「用户反馈（N）」；看板改用**单独的管理口令**（`deploy/harbor-cloud/admin_key.txt`），玩家手里的访问口令进不了看板。
+- 共建页服务器卡下面那格灰底的「你的昵称」（显示账号名，不能改也没用）删掉了。
+
+**手机号云同步**（换设备也能接着写）：
+
+![个人页下面的两个入口](dist/preview/profile_page.png)
+![点开「云同步」后的面板](dist/preview/cloud_panel.png)
+
+- 服务端 `POST /acct/login`（新手机号自动开云账号，密码 PBKDF2-SHA256 6 万轮加盐；每次登录换新 token、旧 token 作废）、`POST /acct/backup`、`GET /acct/restore`。
+- 上午那版把卡片直接内嵌在个人页最下面，手机上页面变长、卡片被屏幕下沿截断，输入框和按钮点不到（「像一个虚拟提示」）。晚上改成个人页两颗入口：**「☁ 云同步 · 绑定手机号」** 点开独立面板（手机号 / 密码 / 绑定 / 备份 / 恢复 / 解绑全部在屏里），**「✉ 给作者反馈」** 点开反馈卡。
+- 绑定后每 20 秒看一次本机存档签名，有变化才静默备份；备份包只收 `accounts/` 与 `shared/`，单张图 >320KB 跳过，总量 ≤2MB。
+- 换设备：同一个手机号再点「绑定手机号」，若云端已有备份、且账号名对得上，就问一句「用云端存档覆盖本机存档？」；覆盖前旧文件改名 `.prev` 留后路。`--cloudlivetest` 真联网走过一遍：绑定 → 自动备份 → 状态行变成「已绑定 100****0000（账号「系统自测」）· 上次备份：…」。
+- 共建港湾的服务器地址和访问口令改为**默认写好**（`DEFAULT_CLOUD_URL` / `DEFAULT_CLOUD_TOKEN`），新用户直接进服务器，不用再填。
+
+**第一次进应用，先读守则**：
+
+![用户隐私保护守则](dist/preview/privacy_terms.png)
+
+七节白话：写下的东西默认只在本机；只有用共建港湾才同步到服务器；手机号云同步是可选的；退出反馈是可选的；不做的事（不卖数据、不追踪、不塞广告）；你的选择；未成年人。同意才继续，拒绝就退出；同意记录带版本号（`user://privacy_ok.json`），守则改了版本会再问一次。登录页最底下也补了一行小字：`© 2026 张翰堃 · 联系邮箱：13713608055@163.com`。
+
+**当晚再补一刀：为什么反馈总说「网络不通」、看板却一条都收不到**
+
+1. 用户机器的 `user://sync_token.txt` 里遗留着一串以前连测试服务器时存下的旧口令，而客户端优先读它、不是读内置口令，于是所有请求都被线上回 `401 bad_token`；提示文案又把**所有**失败都说成「网络不通」。现在 `HarborSync.token_for_url()` 对官方云端地址一律用内置口令（旧文件不作数，内置口令不落盘、启动时顺手清掉遗留文件），反馈 / 云账号也固定走内置官方云端（与「共建港湾」里填的同步地址无关）；失败提示会写出真实原因（如「服务器口令不对」），并往日志打 `[Feedback] … status=… res=…`。
+2. 启动时补发待发反馈的请求发得太早：`_ready` 中段主线程还在搭整个界面（忙 10 秒左右），6 秒超时的请求被拖成 `RESULT_TIMEOUT`（res=13）；刚进游戏头几帧的请求偶尔也会 1~2 毫秒就返回瞬时超时。现在补发挪到 `_ready` 末尾 `call_deferred` + 等一帧 + 10 秒超时；`CloudApi._send()` 对「耗时 < 0.5 秒的 RESULT_TIMEOUT」隔 0.35 秒换新请求重试，最多 3 次。
+3. 隔离目录实测：旧 `sync_token.txt` + 一条待发反馈正常启动 → `[Feedback] 待发反馈已全部补发（1 条）`，待发文件清空、旧口令文件被删、看板出现该条。用户已存在本机的两条「作者辛苦了」会在换上修复后的客户端首次启动时自动补发。
+
+**深夜再改一轮：流星、气泡换角度、个人页「切换用户」**
+
+![重做后的流星（带着它头顶那颗气泡）](dist/preview/240_流星近景.png)
+![流星特写：尾巴接在球上、发着强光](dist/preview/242_流星特写.png)
+
+- **流星**：旧版是「一颗小球 + 一根离球老远、只在 XZ 转 -45° 的圆锥」，尾巴不在球上，也没有光。现在 `_build_meteor()` 重做：白亮过曝的头球；两层锥形尾（亮芯 + 加色光雾）从球心沿「屏幕左上」拖出去，粗端扣在球心；头部再叠四片加色光晕（暖色大晕 + 白色小晕 + 一横一竖十字星芒）。`--meteorshot` 换两个角度拍（`240/241`），`--meteorshot --meteornobub` 把气泡藏一下只拍流星（`242/243`）。
+- **气泡换角度不跑字**：泡身是广告牌网格、文字是另一个 Label3D，以前文字位置写死世界坐标 `(dx, dy, 0)`，镜头一转就和泡身错位、字滑出泡外（花园那句最明显）。`say_bubble.gd` 新增 `_sync_label_to_bubble()`，每帧按当前相机的右 / 上方向重算文字位置。验收 `bubble_angle=true`：镜头转四个角度，文字中心与泡身中心的投影误差 < 1.5 像素。
+- **个人页「切换用户」**：这一页原来的「换一个人」和前一页（选港湾）那颗撞了。现在个人页那颗改成「切换用户」→ 打开「管理用户」；弹层里每个别的用户旁边多一颗蓝色「切换」，点了 `ACCOUNT.switch_to(name)` 直接换人（不查密码，只认本机账号表），重载场景后停在新用户的「个人」页；选港湾页的「换一个人」照旧回登录页、仍然要名字 + 密码。
+
+![管理用户：每个别的用户旁边多了一颗「切换」](dist/preview/user_manager.png)
+
+验收钩子 `--tasktest` 一把跑完：默认地址/口令、底栏邮箱小字、底栏「小任务」在 `entry_row` 里且与花园同卡、挂常驻气泡时点花园能开卡且气泡已收、没花园时只弹提示、个人页反馈卡能开能关、离开港湾的反馈卡「私人 / 共建各一次、城名与代号带对、问过不再弹」、个人页两颗入口与云同步面板控件都在屏里、共建页没有「你的昵称」灰框、提交失败进待发队列、手机号校验与脱敏、存档打包/恢复、隐私守则首次弹出与记住、气泡换四个角度不跑字（`bubble_angle`）、流星头 / 尾 / 光晕结构（`meteor`）、个人页「切换用户」与管理用户里「切换」不用密码且登录仍要密码（`switch_user`）。
+
+## 12-23 · 云同步自动连、群聊式点赞留言赠送、圣诞树常驻小礼物
+
+![重做后的流星（带着它头顶那颗气泡）](dist/preview/240_流星近景.png)
+
+- **流星、三格公共建筑、活动彩灯与七条故事线**：流星整体抬高；警察局 / 邮局 / 医院 / 消防站做成三格 L 形（一格停专属车：蓝轿车红蓝警灯、绿卡车大信封、白卡车红十字、红卡车铜钟）；功能建筑办活动时附近聚起居民并冒出日夜都亮的彩色灯光；小镇故事线加到 7 条，点故事卡片弹一段带入感小故事，署名统一「匿名：追花开」不带年份。
+- **圣诞树新规则**：一棵树第一次开出非积分礼物（玫瑰 / 情书 / 气球情书 / 蜡烛钢琴）后就常驻树边不消失；这棵树之后闪光变稀（2~3 天随机一次）且只出积分（+3）；没闪光时点树弹气泡，列「开出过什么 / 还没开出什么」；换一棵新圣诞树又有机会抽中装饰。
+- **云同步默认自动**：进应用自动比对云端时间戳与本机指纹（`/acct/restore?meta=1` 只查时间），云端新就自动恢复、本机改了就自动备份；连不上时退避 4/8/16/30 秒静默重试、多地址轮询、超时放宽到 15 秒，「连接共建服务器」大表单收进「云端同步 · 自动连接」小卡的「切换服务器 ›」。云端地址与口令集中到 `src/scripts/core/cloud_endpoint.gd`，以后换自建服务器只改这一个文件。
+- **共建港湾像群聊/朋友圈**：服务端升到 v12，新增点赞（`/like`）、留言（`/comment`）、装饰赠送（`/gift`、`/gift_claim`），随 `/pull` 下发整城 `likes/comments` 与给自己的 `gifts`；详情卡里点赞 + 留言列表 + 输入框，书页每条心事下多一行 `♡ 赞 / 💬 留言` 互动行；兑换装饰后可选择「送给好友…」，对方收到通知并自动摆进镇上（没空地先进装饰页礼物盒）。
+- **应用图标红标**：共建港湾每座城卡片前有红底白字未读条数（>99 显示 99+），手机桌面用 `HarborNotify.setBadge`（各家 launcher 角标 + 通知 number）、电脑版任务栏图标用 3×5 点阵自绘红标，未读清零自动恢复。
+- 验收：`--tasktest` 的隐私断言改为可重复运行（测前备份同意文件、测后还原），`--xmastest` 覆盖新圣诞树全规则；服务端 v12 本地端到端（点赞切换 / 留言 / 赠送 / 领礼 / meta 查询 / 删城清理）全过。详见 `docs/cloud-social-and-xmas-v12.md`。
+
+## 12-23 晚 · 自动连接修好、表情回应 / @ 提醒 / 群头衔 / 周报明信片（v13）
+
+- **「共建页一直正在自动连接、非要手点」修好了**：根因是自动连接只在「已经进了某座共建城」时才肯跑，摊开共建页 / 停在码头时 `_joint_auto_sync` 直接 return，卡片上的「还没连上 · 正在自动连接云端…」就永远挂着；重试退避也只给共建城用。现在：登录后任何状态（共建城 / 码头 / 私人港湾）进应用都会静默连一次；每次摊开共建页补一次 `_auto_connect_if_idle()`；连不上按 4/8/16/30 秒一直自动重试；`_sync_connect` 加了并发保护（探测中不重复发）；云端冷启动 `/acct/restore?meta=1` 失败也会退避重试。关键节点写 `SYNC …` 日志到 `trace.log`，下次再有连不上可直接看是哪一步卡住。
+- **表情回应**：详情卡 + 书页互动行新增 🌸 ☕ 💡 😢 🎉 ❤️ 六种回应，可多选、再点取消；服务端 `note_reactions` 表 + `/react`，随 `/pull` 下发整城 `reactions`（含自己点没点的 `mine`）。
+- **留言 @ 提醒**：留言里写 `@名字` 会拆出城里成员（`note_mentions` 表），被 @ 的人用 `/pull` 拿到 `mentions`，`/updates` 也算进未读与红标；应用内 toast + 系统通知 + 安卓后台 `HarborWatchReceiver` 单独一条「N 条 @ 你的留言」通知并计入桌面角标；被提醒人确认后调 `/mention_ack` 不再重复。
+- **群成员头衔**：服务端按真实数据算发起人 / 建筑师 / 热评人 / 点赞王 / 话匣子 / 夜猫子 / 送礼人（每人最多 2 个，发起人优先），随 `/pull` 下发 `titles`；纸条、聊天、留言、列表名字后挂「发起人·建筑师」。
+- **城市周报明信片**：`GET /weekly?city=&name=` 汇总近 7 天新心事 / 留言 / 点赞 / 回应 / 礼物、最受喜欢的一条、最新留言、本周最活跃的人；共建城行和聊天抽屉都有「周报明信片」，可「收藏这张明信片」（存 `user://accounts/<我>/weekly_postcards.json`，最多 80 张）和「看收藏」。
+- 验收：`--tasktest` 新增 v13 断言（头衔、回应签名 / 替换 / 自己点后的对齐、周报区间、@ 去重）；`--autosynctest` 真联网：登录 → 打开共建页，不发请求不点按钮，1.6~1.8 秒自己连上线上 v13；服务端 v13 本地端到端（回应 / 取消 / 非法 emoji / @ 多人 / 不重复 / 确认 / 头衔 / 周报 / 删城清理）全过。线上已升级 v13（4 城 / 9 条心事完好）。详见 `docs/cloud-social-and-xmas-v13.md`。
+
+## 12-24 · 个人页减法、报纸风周报、完整新手教程与节日祝福卡片（v14）
+
+- **「切换用户」删掉、个人页底部重排**：管理用户里已能直接切换，同一页不再重复放一颗。底部现在是三行整齐排布：云同步 / 给作者反馈（两格等宽）→ 试一条提醒 / 导出诊断日志（两格等宽）→ 居中的「‹ 回上一步」。
+- **周报明信片改成报纸风**：泛黄旧报纸底 + 双线墨框 + 报头（创刊 / 期号 / 「记忆港湾 · 城市周报」英文副标）+ 头条标题 + 「本报讯」导语 + 「本周头条 / 最新留言 / 本周最活跃」小栏目 + 双细线收尾；三个选项仍用蓝色纸条按钮（收藏这张明信片 / 看收藏 / 关闭），收藏夹也换成同一套报纸视觉。
+- **新手教程重排（私人港湾 → 共建港湾参观 → 回私人港湾收尾）**：
+  1. 新账号在认人页登录后到「选港湾」页，先弹气泡圈住「私人港湾」让他点进去；
+  2. 进到私人港湾自动弹起名框，多一行「新手引导 · 第 2 步」；起完名接原来的十步教程（写心事 / 心情色 / 功能建筑 / 落成 / 详情 / 书 / 花园 / 货币 / 小游戏）；
+  3. 十步走完不再直接弹欢迎页：先指右上角「私人港湾」纸条 → 点回选港湾页 → 指「共建港湾」→ 指「＋ 新建一座」→ 指「建好，给我代号」→ 服务器发代号后指「现在进去」；
+  4. 进共建城后指右边「聊天」标签 → 拉开抽屉后指「花束 / 礼物盒」两样小礼物 → 点「下一条」→ 指右下角「书」→ 书页最上面挂一张「示例笔记」卡片（不生成房子、不代表任何好友）→ 点开后可以真的点赞 / 写留言（纯本地演示，不发服务器）→ 点「下一条」；
+  5. 直接跳回私人港湾并弹出最后的所有细则（`_help` 全文）→ 点「知道了」自动弹欢迎页 → **点任意位置**结束新手教程（那颗「开始建造港湾」仍可点）。
+  「先不登录，随便看看」的人建不了共建港湾，会在十步后直接看细则 → 欢迎页，不会被卡住。
+- **节日祝福卡片**：内置公历节日（元旦、情人节、儿童节、国庆节、圣诞节）与 2025~2030 农历节日（春节、元宵、端午、七夕、中秋）日期表，离线判定；当天首次进入且教程已结束时会自动送一张节日祝福卡片（同一节日一天只弹一次）。私人港湾只有祝福卡与「收下祝福」；共建港湾多一栏「写句祝福送给城里的朋友」（选人 + 写 ≤60 字祝福 + 送出），走现有 `/chat`（`kind="card"`）转发，收件人聊天框里显示「XX 送你的节日卡片：…」，没开抽屉会给 toast；聊天抽屉页眉在节日当天也多了「节日卡片」入口可随时重开。
+- 验收：`--tasktest`（含个人页按钮断言更新）`bad=[]`；`--coachtest ok`（十步后进入共建参观）；`--welcometest ok`；新增 `--tourtest ok`（选港湾页提示 → 共建参观逐状态 → 书页示例笔记 → 本地赞 / 留言 → 回私人港湾细则 → 知道了 → 欢迎页 → 点击任意处结束）；新增 `--festivaltest ok`（节日表 / 私人卡片 / 自动弹一次 / 共建写祝福选人送出 / 聊天卡片消息收发）。服务端无需改动（`/chat` 本就支持任意 `kind` 与 `to`），仍为 v13。详见 `docs/cloud-social-and-xmas-v14.md`。
+
+## 12-24 · 个人页蓝纸条精简、小任务卡去掉搬家/拆掉、用户版独立打包（v15）
+
+- **「小任务」卡片去掉搬家 / 拆掉**：底栏「小任务」按钮走 `_open_garden_tasks()` → `_garden_offer(g, tasks_only=true)`，卡片里只剩「请它指路（10 点）」；直接点城里的花园仍走完整版（指路 / 搬家 / 拆掉）。首次听花园四句话的流程不变。
+- **个人页底部再精简**：删除「试一条提醒」「导出诊断日志」两颗按钮（对应 `_notify_test` / `_export_diag_logs` 函数保留备用）；剩下的「☁ 云同步 · 绑定手机号」「✉ 给作者反馈」「‹ 回上一步」全部改成蓝色纸条按钮（`_blue_note_btn`）。帮助页隐私说明同步改成「管理本机账号」，不再提导出诊断日志。
+- **用户版 / 开发版分目录**：`tools/build_all.sh` 支持 `OUT_DIR` 覆盖输出目录。旧版（v14）原样留在 `dist/`、桌面旧安装包、旧网页链接（`memory-harbor.app.workbuddy.host`）作为开发版，不覆盖；新版（v15）打到 `dist-user/`，桌面新文件夹 `记忆港湾-用户版/`，并独立发布网页版：`https://memory-harbor-user.app.workbuddy.host/?sharecode=QUKGI24RJI`。
+- 验收：`--tasktest bad=[]`（新增小任务卡无搬家/拆掉、个人页三颗全蓝纸条且旧两颗工具按钮不在）；`--coachtest / --tourtest / --festivaltest / --welcometest` 均 `ok []`。详见 `docs/cloud-social-and-xmas-v15.md`。
+
+## 12-24 晚 · 手机端修复、后端 v14 曲线/滑动反馈、路演体验版与建筑打磨（v16）
+
+- **手机端共建笔记「无法修改」修好**：根因是旧昵称/成员署名（如「缀花开」）与当前账号名（张翰堃）不一致，被 `_note_is_mine` / 编辑按钮判定成「好友的笔记」；另发现连上服务器后没刷新已打开的详情卡互动按钮。现在：客户端 `_note_can_edit` 允许**共建城发起人**改本城旧署名笔记（不改原署名），`_owner_edit_push_ids` 让修改能推送；`_on_sync_joined` 连上后立刻刷新已打开详情卡的赞/留言/表情按钮；服务端 v14 `/push` 放行 `cities.by == name` 修改本城已有笔记且保留原作者（普通成员仍受作者保护）。
+- **新 APK 实际升级**：Android `versionCode=2` / `versionName=1.0.1` 覆盖旧安装；桌面新增明确文件名 `记忆港湾-用户版-手机版.apk` / `记忆港湾-用户版-电脑版.exe`（旧 `记忆港湾-手机版.apk` 仍是开发版 v14，未覆盖）；`小任务` 卡片去掉搬家/拆掉已在 v15 源码里，这次新版 APK 才真正带上。
+- **手机滑退也补反馈**：安卓 `APPLICATION_PAUSED`（划掉卡片/手势滑退）时把「离开港湾待问反馈」记到本机，并在返回键离港时延后一帧走离港流程；下次打开应用/回到港湾会把反馈卡补弹一次（点跳过不拦游玩）。
+- **放置/铺路卡顿优化**：装饰与铺地改走 `_rebuild_decor_only()`（只重建装饰根 + 车 + 圣诞树，不再整城重算房屋网格）；铺地连续点击合并为最多每 60ms 重建一次；新建筑落成先立刻关写字页/摊开调整页，整城重建延后 0.025 秒一拍完成。
+- **居民穿模 / 公共建筑细节**：居民寻路把门前棚子、学校操场也当阻挡，格内偏移从 0.16 格收到 0.045 格，减少斜切墙脚；四栋公共建筑门头雨棚改成**两根落地柱子托住**（石墩+柱身+柱头+横托，柱子与雨棚对齐），并补正面高处/背面/两端山墙成排木框窗（按昼夜透暖光）；警察局重复的旧柱灯移除，医院改用同款柱廊。
+- **五猪任务提醒**：圆桌四猪任务未完成（`quest_pig=false`）且圆桌存在时，每隔 28~52 秒在圆桌头顶冒一个语言气泡提醒「还差一头猪没找到」，已有气泡时不叠加，完成后不再提醒。
+- **路演体验二维码**：直接用**用户版网页链接** `https://memory-harbor-user.app.workbuddy.host/?sharecode=QUKGI24RJI` 生成二维码（`dist-user/路演体验二维码.png`，桌面 `记忆港湾-路演体验二维码.png` / `桌面/记忆港湾-用户版/` 内同名）；扫码打开即空白本地记录 + 正常新手指引（网页新访客独立 IndexedDB 存档），反馈仍可通过个人页进入后端反馈列表；原独立演示站点已下线，不再使用种子演示镇。
+- **后端看板 v14**：`/` 看板新增「增长趋势」：近 14 天**每日新增用户**（按首次出现在成员的独立昵称 + 云账号 created 合并去重）与**每日写入笔记**两张内联 SVG 折线图（带数值点/坐标/合计），`/stats.json` 增加 `daily`；反馈区改为横向滑动卡片（scroll-snap + 左右按钮 + 第 x/N 条计数）；线上已升级 v14，原数据保留。
+- **捐赠/收款**：不接入「个人微信零钱收款」——个人码收捐赠可能违反微信支付规则与相关募捐/经营资质要求；建议不做支付入口或改用有资质的商户/公益渠道，本次未添加收款功能。
+- 验收：`--tasktest bad=[]`、coachtest/tourtest/festivaltest/welcometest 全部 ok、storytest / xmastest ok；服务端临时库验证（v14 health、owner 修改保留原作者、非发起人仍 skipped、daily 14 天、看板两张曲线/反馈滑动 HTML 转义）。详见 `docs/cloud-social-and-xmas-v16.md`。
+
+## 12-24 深夜 · 教程遮挡/错位修复、网页版输入/画幅/气泡修复、体验版免登录直达教程（v17）
+
+- **教程期间「今天的小事」让路**：新增 `_tutorial_in_progress()`（`guide<2` 或 `tut_shared 1..11`）；`_tick_daily()` 在教程没走完时直接返回并收起小事提示，`_dismiss_guide / _close_help / _close_welcome` 三处收尾清零冷却，教程一结束小事就照常出现。
+- **引导卡片不再压住色块 / 功能建筑行**：`_coach_place` 先把卡片宽度写进卡片让自动换行按 320 宽折行再量高度，并用新的 `_guide_card_pos()` 在目标上/下两侧里挑**不压住目标本身（`r.grow(4)`）、不越底栏**的位置（优先上方）；目标未显示/未排版时 `_coach_target_rect` / `_tour_target_rect` 返回零矩形让放置函数逐帧重试（最多 6 帧），不再回退屏幕正中；落定后再连续 4 帧重摆防布局抖动。
+- **「点开房屋看笔记」等调整完再出现**：`_open_adjust()` 摊开调整页时收掉引导气泡，`_coach_place` 检查 `_adjust.visible`；`_close_adjust` 收起调整页并重开详情页后才进第 4 步。
+- **退出私人港湾后正常引导点「共建港湾」**：`_ready` 的 reopen 分支在 `_start_pending=false` 后补 `call_deferred("_refresh_guide")`（之前被 `_start_pending` 提前挡掉，回选港湾页后第 2 步不出现）。
+- **共建页切屏跟着换目标**：`_joint_show()` 每次切 pick/new/enter/code 后补 `_refresh_guide()`；`_tour_target_rect` 目标不可见时回零矩形等布局，`--tourtest / --coachtest` 全过。
+- **手机网页版能输入密码**：Web 导出启用 `html/experimental_virtual_keyboard=true`，`build_all.sh` 再保证 `index.html` 的 `GODOT_CONFIG` 带 `"virtualKeyboard":true`（之前缺这个键 → 手机浏览器里 `LineEdit` 不弹系统键盘）。
+- **网页版气泡空白/乱字符**：`say_bubble.gd` 的 `Label3D` 显式挂 `_bubble_font()`（`ThemeDB.fallback_font`，拿不到就自己 load 打包的霞鹜文楷 / 思源黑体）；`main.gd` 在 `_ready` 最开始就调用 `_ui_font()` 挂好兜底字体，`_float_bonus` 的 `Label3D` 同样显式挂字体。
+- **竖屏网页不再被压成一条 / 文字挤成一团**：`_is_tall_layout()` 改用真实窗口尺寸 `DisplayServer.window_get_size()` 判宽高比（之前用 stretch 后的可见区，恒为 720×1080，`1080 > 720×1.5` 不成立 → 竖屏网页永远不是窄长屏，整页 letterbox 成黑边条、UI 按桌面宽排导致顶栏/底栏/便签文字压叠）。
+- **路演体验版免登录直达教程**：`--roadshow` 或 URL `?demo=1` 时 `_roadshow_prepare_account()` 在本机自动开一次性访客号（`体验####`，不碰服务器）；首次启动按 `Engine` meta `mh_roadshow_fresh` 直接落在「私人港湾 / 共建港湾 / 个人」选择页并 `_pre_tour_flag=true`，从「点私人港湾」开始走完整新手教程；建城走 `_joint_roadshow_create()` 本机生成 6 位演示代号，参观与示例笔记全在本机，不写任何后端用户/笔记记录；自动同步、更新轮询、周报、节日卡、反馈卡在路演下全部跳过（「✎ 反馈」仍可提交，`kind=roadshow`）。
+- **产物（用户版）**：`versionCode=3 / versionName=1.0.2`、Windows `1.0.2.0`；`dist-user/记忆港湾-手机版.apk`、`dist-user/记忆港湾-电脑版.exe`、`dist-user/web/`（`pack-202612242353.pck`、`virtualKeyboard:true`）；二维码改为 `https://memory-harbor-user.app.workbuddy.host/?sharecode=QUKGI24RJI&demo=1`（`dist-user/路演体验二维码.png`、桌面 `记忆港湾-路演体验二维码.png` 与 `记忆港湾-用户版/` 内同名），桌面 `记忆港湾-用户版-手机版.apk` / `-电脑版.exe` 同步更新；用户版网页已重新发布（普通链接仍为 `...?sharecode=QUKGI24RJI`）。
+- 验收：`--coachtest ok []`（含「气泡不压色块行/功能建筑行」新断言）、`--tourtest ok []`、`--roadshow --roadshowtest ok []`、`--storytest ok`；无头 Edge 393×852 `?demo=1` 冒烟：全屏无黑边、直达选择页、圈完整套住「私人港湾」行、气泡在其上方不遮选项。详见 `docs/cloud-social-and-xmas-v17.md`。
+
+## 12-25 · 共建港湾成员聊天修复（v18）
+
+- **现象**：非共建港湾发起人在聊天框里发不出话，也收不到别人之前说的话。
+- **根因**：成员进港那一刻的自动连接只有一次 + 失败退避（4→8→16→30 秒）；那一次没成（弱网 / 云端网关冷启动，`/health` 探活首轮超时）时 `_sync_node` 没 join：聊天抽屉照样能拉开，但发送只会被「还没连上港湾」挡回、也从不 pull 历史。且 `_sync_discover` 对任何地址都追加 `127.0.0.1:8000/8099` 回环候选，首轮超时后每个回环各白等 5 秒，把「还没连上」的窗口拉到 15 秒以上（本地复现：`res=13 RESULT_TIMEOUT` ×3 后才在第二轮成功）。
+- **客户端修复**（`src/scripts/ui/main.gd`）：新增 `_reconnect_for_chat(force)`（清退避立即重连）——聊天抽屉该可见却未连上（`_chat_refresh_visible`）、拉开聊天抽屉（`_chat_set_open(true)`）、点发送（`_chat_send_text`）三处都会触发；发送时未连上把文字攒进 `_chat_pending_text` 并 toast「正在连上港湾…连上后这句就发出去」，连上后 `_on_sync_joined` → `_flush_chat_pending()` 自动发出并刷新抽屉；`_sync_is_connected()` 要求 `shared_code` 与 `_sync_node.city` 一致；`_sync_discover` 在云端地址 / 手机端过滤掉本机回环候选。
+- **附带修复**：`account.gd` 的 `join_shared` 不再把未知 `owner` 兜底成 `current`（成员凭代号进城不再被标成本地发起人）；`_is_shared_city_owner` 新记录按 `owner == me`、空串不算，v15 前无 `owner` 键老记录仍按 `by` 兜底。服务端 `deploy/harbor-cloud/harbor_server.py` 全量 `pull` 的聊天改为取**最近** 200 条再升序（原 `ORDER BY seq ASC LIMIT 200` 给最旧 200 条，聊过 200 句以上后进成员永远看不到最近的话）；该处只改了源码，线上 v14 未重发布（现有城聊天量小，不影响本次；避免无 DB 持久化确认时覆盖线上库）。
+- **验证**：本地临时库（127.0.0.1:18124，token abc123）——成员乙直接路径 `bad=[]`（`sync_ok=true city=[7C5VAU] chat_n=3 others=2`、`sent_back=true`）；成员丙 `--mchat_enter` 走真实「进入港湾」重载路径 `bad=[]`（`others=4 msgs=5 beat_ok=true`）。回归：`--chattest / --jointest / --harbortest / --coachtest / --tourtest / --roadshow --roadshowtest` 全部通过。测试后已清掉开发机 `sync_url.txt / sync_token.txt` 与测试城 `7C5VAU` 名单记录。
+- **版本与交付**：Android `versionCode 3→4 / versionName 1.0.2→1.0.3`、Windows `1.0.3.0`；`dist-user/记忆港湾-手机版.apk`、`dist-user/记忆港湾-电脑版.exe`、`dist-user/web/`（`pack-202612250946.pck`）已重新发布到 `https://memory-harbor-user.app.workbuddy.host/?sharecode=QUKGI24RJI`（线上已核对 `mainPack=pack-202612250946.pck`、`virtualKeyboard:true`）；桌面 `记忆港湾-用户版-手机版.apk` / `记忆港湾-用户版-电脑版.exe` / `记忆港湾-用户版/` 内同步更新。路演体验二维码 URL 未变（`&demo=1`）。详见 `docs/cloud-social-and-xmas-v18.md`。
+
+## 12-25 · 扫码体验点「落成一栋房子」卡死修复（v18b / 1.0.4）
+
+- **现象**：路演体验链接（`?demo=1`）在新手教程第 4 步点「落成一栋房子」后无法继续，像卡死。
+- **根因**：① 竖屏画幅判定：`_is_tall_layout()` 看 `DisplayServer.window_get_size()`，网页 `reload_current_scene`（进私人港湾/切城重载）后回到基准 720×1080、`1080 > 720×1.5` 不成立 → 切回 `KEEP`，整页缩成中间一条且触摸坐标忽略黑边偏移；手机键盘弹出压扁 `window.innerHeight` 也会误判成宽屏。② 引导卡片 `Label` 自动换行后最小高度下一帧才定型，`_coach_place` 按旧 `size.y` 摆位，定型后变高压住「落成一栋房子」按钮，点击被 `MOUSE_FILTER_STOP` 的卡片吃掉。
+- **修复**（`src/scripts/ui/main.gd`）：`_is_tall_layout()` 改用 `JavaScriptBridge.eval("window.innerWidth, innerHeight")` 取 CSS 视口，**宽 ≤ 720 直接判竖屏**（拿不到视口再退回窗口尺寸）；新增每帧 `_fix_guide_overlap()`（挂在 `_adjust_arrow_tick()` 后），卡片占位高度取 `max(size.y, combined_minimum_size.y)`，若与目标 `r.grow(2)` 相交就按 `_guide_card_pos` 重新摆到不遮挡位置并同步圈位置；路演访客号扩到 5 位（网页 `90000+10000`、桌面 `randi_range(10000, 99999)`），避免撞旧访客目录。
+- **验收**：`--coachtest ok []`、`--tourtest ok []`、`--roadshow --roadshowtest ok []`、`--chattest bad=[]`；无头 Edge 393×852 `?demo=1` 全程走通：直达选择页 → 私人港湾 → 起名 → 写心事 → 色块 → 第 4 步点「落成一栋房子」→ **进入「挪一挪这栋房子」调整页** → 收起 → 成就「第一笔 +3 分」→ 好耶 → 详情页第 5 步引导卡正确显示且不遮挡。
+- **版本与交付**：Android `versionCode 4→5 / versionName 1.0.3→1.0.4`、Windows `1.0.4.0`；`dist-user/记忆港湾-手机版.apk`、`dist-user/记忆港湾-电脑版.exe`、`dist-user/web/`（`pack-202612251236.pck`）已重新发布到 `https://memory-harbor-user.app.workbuddy.host/?sharecode=QUKGI24RJI`（线上已核对 `mainPack=pack-202612251236.pck`、`virtualKeyboard:true`，包体与本地逐字节一致）；桌面 `记忆港湾-用户版-手机版.apk` / `记忆港湾-用户版-电脑版.exe` / 二维码 / `记忆港湾-用户版/` 内已同步（哈希一致）。详见 `docs/cloud-social-and-xmas-v18b.md`。
+
+## 12-25 下午 · 新手教程后半段接不上（去共建港湾 → 回私人港湾 → 欢迎页）（v18c / 1.0.5）
+
+- **现象**：新手教程走完私人港湾十步后，本该引导去共建港湾（聊天 / 花束礼物 / 书页示例笔记点赞留言）再回私人港湾看最后细则、欢迎页、开始游戏；实际点「现在进去」进共建城后，气泡又变成「1 / 10 写一条心事」从头重开，参观段和后面的欢迎页都接不上。
+- **根因**：① `guide / tut_shared / welcome_seen` 只写在 `Community.save_path()`（当前港湾存档槽：私人 `accounts/<uid>/`、共建 `shared/<id>/`），而教程跨多次重载 —— 进共建城读空城档案变回 `tut_shared=0/guide=-1` 重开教程，回私人港湾又读回旧的 `tut_shared=6` 等不到 `11` 的细则/欢迎页；② 参观第 7 步聊天抽屉开着、气泡压在抽屉上，引导层 `_guide` 在 `_build_guide()` 里比 `_build_chat_drawer()` 先建，点击判定按兄弟先后不看 `z_index`，`_coach_show` 有 `_guide.move_to_front()` 而 `_tour_show` 没有 →「下一条 →」被聊天面板吃掉；③ 共享槽里别人的教程字段会被没走过教程的人继承。
+- **修复**：`community.gd` 新增 `tut_state_path()`（`accounts/<uid>/tutorial_state.json`，未登录 `user://tutorial_state.json`）/`_save_tut_state()`/`_load_tut_state()`/`_drop_slot_tut_state()` —— `save()` 末尾写、`load()` 开头读并在读完槽档案后**再盖一次**（老存档：私人槽无教程文件时顺手落一份，共建槽无文件时不认槽里的教程字段）。`main.gd`：`_tour_show()` 补 `_guide.move_to_front()`；`_refresh_guide()` 里十步气泡只在非 `shared` 模式显示；`_roadshow_prepare_account()` 桌面端访客号按 `enter().created` 撞旧号就换号重试（6 位，网页端仍用 `window.__mhRoadshowGuest`）。
+- **验收**：新增 `--tutpersisttest ok []`（私人 5 → 进共建 6 → 推进 10 → 回私人 11；不继承别人槽教程字段）；`--coachtest / --tourtest / --welcometest / --roadshow --roadshowtest` 全部 ok；无头 Edge 393×852 用最终 `pack-202612251609.pck` 全程点击走通：选择页 → 私人港湾 → 十步 → 去共建港湾（点纸条 / 共建 / 新建 / 建好 / 进去）→ 进共建城接上 6/8 聊天 → 7/8 花束礼物「下一条」→ 8/8 书本 → 9 示例笔记 → ♡赞 → 回私人港湾弹「港湾使用说明」→「知道了」→ 欢迎页「开始建造港湾」→ 正常游戏（今天的小事浮出）。
+- **版本与交付**：Android `versionCode 5→6 / versionName 1.0.4→1.0.5`、Windows `1.0.5.0`；`dist-user/记忆港湾-手机版.apk`、`dist-user/记忆港湾-电脑版.exe`、`dist-user/web/`（`pack-202612251609.pck`）已重新发布到 `https://memory-harbor-user.app.workbuddy.host/?sharecode=QUKGI24RJI`（线上已核对 `mainPack=pack-202612251609.pck`、`virtualKeyboard:true`，包体与本地逐字节一致）；桌面 `记忆港湾-用户版-手机版.apk` / `记忆港湾-用户版-电脑版.exe` / 二维码 / `记忆港湾-用户版/` 内已同步（哈希一致）。详见 `docs/cloud-social-and-xmas-v18c.md`。
+
+## 12-26 · 共建港湾礼物装饰双方可见、书本与卡片红点（v19 / 1.0.6）
+
+- **送好友的装饰摆进共建港湾（双方可见）**：以前 `_gift_send_decor` 只调 `/gift`，收礼人在自己本地 `community.decor` 收下 —— 每台设备各一份，送礼的人和其他成员都看不到。现在发送端同时发一条聊天广播 `send_chat(decor_id, "decor", to)`（沿用 v14 已有的 `/chat`，**无需升级服务端**）；所有人收到 `kind=="decor"` 后汇总成 `_city_gifts`，在共建港湾第 1 张纸上按 `hash(消息id, 装饰)` 确定性落格（避开湖 / 心事格 / 已摆的礼物；双方算出来同一格），只在 `Decor.build` 时临时塞进 `city.decors` 建完即摘（不进本地存档、点装饰拆不掉别人的礼物）；`_receive_decor_gift` 不再往自己镇上塞，只提醒 + 庆祝，toast 改为「已经摆在共建港湾里，双方都看得到」；聊天抽屉里多一行「你送给 X 的「风车」已经摆在共建港湾里」。
+- **书角红点 + 卡片红点**：新增账号级 `notebook_seen.json`（按城代号存 `notes_sig / cmax / cards`）。别人的心事内容指纹变了（新增/改字/改色/搬家）或别人有新留言 → 左下角书本按钮右上角亮红点；打开书页消掉书角红点，但对应卡片保留小红点 `UnseenCommentDot`，直到点开那条详情才消。首次进一座城先取基线（老历史不亮）；自己的更新/留言不算；书页开着时同步到新留言会自动记成已看并重画卡片。
+- **权属方案 A**：根目录新增 `NOTICE`、`THIRD-PARTY-NOTICES.md`、`src/assets/fonts/LICENSE-LXGWWenKai.txt`；所有 GDScript / 服务端脚本 / 构建脚本顶部加版权声明；README 标题下加版权提醒；新增 `.gitignore` 并 `git init` 提交（初始提交 `8040516`，作者 张翰堃；排除构建产物、SDK、服务端 DB 与口令）。
+- **验收**：`--giftdisplaytest ok []`（`decor` 广播→礼物清单→确定性格位→装饰节点真的画出来→不污染本地装饰→避让心事格→收礼不再本地加一件）；`--bookbadgetest ok []`（首进基线、他人留言、打开书页、点开详情、自己留言不算、他人新增心事、读档后已看状态保留）；`--booktest`、`--coachtest`、`--tourtest`、`--welcometest`、`--tutpersisttest`、`--roadshow --roadshowtest`、`--chattest` 全过。
+- **版本与交付**：Android `versionCode 6→7 / versionName 1.0.5→1.0.6`、Windows `1.0.6.0`；`dist-user/web/`（`pack-202612260950.pck`）已重新发布到 `https://memory-harbor-user.app.workbuddy.host/?sharecode=QUKGI24RJI`（线上已核对 `mainPack=pack-202612260950.pck`、`virtualKeyboard:true`，包体与本地逐字节一致）；桌面已同步 1.0.6 的 APK / EXE / 二维码。服务端保持 v14（装饰广播走聊天，无需服务端改动）。详见 `docs/cloud-social-and-xmas-v19.md`。
+
+## 12-27 · 私人港湾统计、云端同步共建城、年报 3D 城分享、搜索、手机重连、铺路穿模（v20 / 1.0.7）
+
+- **后端私人港湾 / 登录用户（服务端 v15）**：新增 `POST /visit` 与 `app_users` 表 —— 只要登录使用应用就算一位用户 / 一座私人港湾；`daily_growth` 增 `private` 序列与 `private_total`；看板多一个「私人港湾（登录用户）」指标和「每日新增私人港湾」曲线，`/stats.json` 的 `totals.private_harbors` 同步。客户端在连上云端（`pong` / `joined`）时上报一次 `_report_visit()`。
+- **绑定手机号后私人港湾 + 共建港湾都云同步**：`CloudApi.pack_account` 除 `accounts/<uid>/` 与 `shared/list.json` 外，把 `Account.shared_for(name)` 的 `shared/<id>/` 一起打包（超 2MB 先砍图片 / 低优先级）；恢复 `apply_pack` 直接写回；`_cloud_sig()` 把共建城文件算进指纹，共建城里有改动 20 秒内自动备份。
+- **年报**：复用周报面板 —— `year_overview`（全年篇数、用到几种心情颜色、**全年最早 / 最晚 HH:MM 写下**）、每个心情颜色一张 `year_mood`（这一年写了 N 篇 + 最早最晚 + `WEEK_WARM` 暖心话）、`year_quote`、最后一张 `year_city`（当前城市的 3D 截图 `_sub.get_texture().get_image()` 裁 16:10 + 「分享这座 3D 城」按钮 + 链接框 + 复制链接）。入口在书页右上角「年报 ›」与笔记面板「今年年报」。
+- **3D 城分享（好友可旋转观赏）**：`POST /showcase` 存城市快照 → 返回 `/s?id=…`；`GET /s` 是免口令只读页，纯 canvas 2.5D 投影小城，拖动旋转 / 双指或滚轮缩放 / 自动缓慢转动，不依赖外部库。
+- **书页搜索**：书页页眉下加搜索框，按文字 / 作者 / 心情名 / 日期跨所有纸过滤，无结果有提示，翻纸自动退出搜索。
+- **共建港湾搜索引擎**：共建页（pick）加搜索输入 + 按钮（港湾名称 / 好友昵称 / 代号），走服务端 `GET /search?q=`，结果卡片显示城名、代号·人数·心事数、成员名单与「进这座城」。
+- **手机端老是连不上**：`NOTIFICATION_APPLICATION_RESUMED` → `_on_app_resumed()`（清卡住的探测、`HarborSync.on_resume()` 换旧连接、退避清零、立刻重连）；探测加代际 `_sync_probe_gen` 与 13 秒看门狗；同步节点加 19 秒看门狗 `watchdog()` 与 `_hard_reset()`（丢过期队列、换新 HTTPRequest、旧回音忽略）。
+- **铺路穿模**：铺地时置 `_scenery_rebuild_dirty`，`_rebuild_decor_only()` 里重建 `Scenery.build(_scenery_root, city, state)` 并补雪/夜色/雨天参数 —— 树和花草从刚铺的路上消失。
+- **验收**：`--yearlytest ok []`、`--searchtest ok []`、`--pavetest ok []`、`--packtest ok []`；回归 `--booktest`、`--bookbadgetest`、`--weeklytest`、`--giftdisplaytest`、`--notetest`、`--uitest bad=[]`。本地 v15 服务接口核对 visit / search / showcase / s 页 / stats / 看板均通过。
+- **版本与交付**：Android `versionCode 7→8 / versionName 1.0.6→1.0.7`、Windows `1.0.7.0`；`dist-user/web/`（`pack-202612271011.pck`）已重新发布到 `https://memory-harbor-user.app.workbuddy.host/?sharecode=QUKGI24RJI` 并核对引用一致；服务端 v15 已重新发布到 `https://memory-harbor-sync.app.workbuddy.host/?sharecode=ZCCPFRYAIM`（线上 `version 15`、4 城 / 22 条心事保留，`/showcase` → `/s?id=…&sharecode=…` 实测 200）；桌面 APK / EXE 已同步（APK `versionCode 8 / 1.0.7`，EXE `1.0.7.0`）。详见 `docs/cloud-social-and-xmas-v20.md`。
+
 ## 工具箱：怎么跑、怎么测、怎么出图
 
 ```bash
@@ -210,11 +394,12 @@ godot --headless --path src -- --lifetest
 godot --headless --path src -- --uitest --uxtest --decortest --coachtest --rultest \
   --storytest --newtest --welcometest --gametest --pagetest --synctest \
   --harbortest --jointest --mgfit --gatetest --mt2026test --favtest \
-  --playtest --caretest --notetest
+  --playtest --caretest --notetest --tasktest
 
 # 出图：所有图片都由游戏自己拍，输出到 dist/preview/<名字>.png
 godot --path src -- --demo --nocele --hour=10.5 --weather=clear --shot --shotname=名字
 # 常用镜头开关：--postcard、--postcardmode=0|1|2、--codex、--community、--weathermenu、--shop
+# 12-22 夜新增：--hour=22 --weather=clear --meteorshot（流星两角度；加 --meteornobub 藏掉气泡拍特写）、--usermgrshot（管理用户弹层）
 
 # 性能体检（要真窗口）
 godot --path src -- --demo --nocele --perftest=6
@@ -233,6 +418,18 @@ bash tools/build_all.sh
 | `docs/notebook-ui-and-minigames.md` | 笔记本风 UI 与 13 个小游戏的设计与交互细节 |
 | `docs/weather.md` / `docs/notify-and-realtime.md` | 天气系统；通知与实时同步 |
 | `docs/architecture/cloud-sharing-deploy.md` | 共建港湾服务端部署与同步协议 |
+| `docs/cloud-feedback-and-account.md` | v11 后端：退出反馈与看板、手机号云账号、隐私守则、默认云端地址 |
+| `docs/cloud-social-and-xmas-v12.md` | 12-23：v12 点赞 / 留言 / 赠送、自动云同步与自建服务器切换、圣诞树常驻小礼物 |
+| `docs/cloud-social-and-xmas-v13.md` | 12-23 晚：自动连接修复、v13 表情回应 / @ 提醒 / 群头衔 / 周报明信片 |
+| `docs/cloud-social-and-xmas-v14.md` | 12-24：个人页重排、报纸风周报、新手教程后半段（共建港湾参观 + 示例笔记）、节日祝福卡片 |
+| `docs/cloud-social-and-xmas-v15.md` | 12-24：个人页蓝纸条与删减、小任务卡去掉搬家/拆掉、用户版与开发版分离打包 |
+| `docs/cloud-social-and-xmas-v16.md` | 12-24 晚：手机旧昵称笔记可改、后端 v14 曲线与滑动反馈、路演二维码、卡顿与公共建筑/五猪提醒 |
+| `docs/cloud-social-and-xmas-v17.md` | 12-24 深夜：教程遮挡/错位修复、网页版虚拟键盘/气泡字体/竖屏画幅修复、体验版免登录直达选择页开始教程 |
+| `docs/cloud-social-and-xmas-v18.md` | 12-25：共建港湾非发起人聊天修复（自动重连 + 攒句连上即发 + 回环探测瘦身 + 发起人误判 + 全量拉取最近 200 条聊天） |
+| `docs/cloud-social-and-xmas-v18b.md` | 12-25：扫码体验点「落成一栋房子」卡死修复（竖屏画幅按视口宽度判定 + 引导卡片每帧避让），1.0.4 / versionCode 5 |
+| `docs/cloud-social-and-xmas-v18c.md` | 12-25 下午：新手教程后半段接不上修复（教程进度改账号级教程进度文件 + 参观第 7 步气泡提到兄弟队列最后 + 首进别人城不继承教程字段 + 访客号重名重试），1.0.5 / versionCode 6 |
+| `docs/cloud-social-and-xmas-v19.md` | 12-26：送好友的装饰摆进共建港湾（双方可见）、书角与笔记本卡片新留言红点、权属方案 A（NOTICE / 第三方许可 / git 初始提交），1.0.6 / versionCode 7 |
+| `docs/cloud-social-and-xmas-v20.md` | 12-27：后端 v15 私人港湾统计、云同步含共建港湾、年报 3D 城分享、书页 / 共建搜索、手机重连加固、铺路让草木让位，1.0.7 / versionCode 8 |
 | `docs/architecture/android-adaptation.md` / `web-adaptation.md` | 手机与网页适配 |
 | `docs/architecture/crash-triage.md` | 安卓闪退排查手册与三层埋点 |
 | `docs/performance.md` | 性能体检方法、合批与各项优化的前后数据 |

@@ -1,0 +1,24 @@
+记忆港湾（Memory Harbor）
+Copyright (c) 2026 张翰堃（追花开 / Zhang Hankun）. All rights reserved.
+
+本仓库由 张翰堃（追花开）独立创作并持有全部著作权（源代码、美术、文案、
+界面设计、音频与其余相关文件，以下统称"本作品"）。
+
+作者 / 开发者：张翰堃（追花开）
+联系邮箱：13713608055@163.com
+首次开发起始：2026 年 11 月
+
+授权说明（详见 LICENSE）
+  本仓库公开源码仅用于展示与查阅。**未授予任何开源许可**：未经作者书面许可，
+  任何个人或组织不得复制、修改、改编、翻译、分发、商用、上架应用商店或
+  以其他方式使用本作品的全部或任何部分。默认适用「保留所有权利」。
+
+第三方组件（不归作者所有，按各自许可使用，详见 THIRD-PARTY-NOTICES.md）
+  · Godot Engine —— MIT License（游戏引擎）
+  · LXGW WenKai Lite（霞鹜文楷 Lite）—— SIL Open Font License 1.1
+  · Noto Sans SC（思源黑体）—— SIL Open Font License 1.1
+  · Noto Emoji —— SIL Open Font License 1.1
+
+说明
+  · 如发现他人未经许可搬运、换皮发布或商用本项目，请通过上面的邮箱联系作者。
+  · 本文件与 LICENSE 共同构成本作品的权属声明；两者不一致处以 LICENSE 为准。

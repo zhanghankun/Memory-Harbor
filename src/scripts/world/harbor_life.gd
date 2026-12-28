@@ -229,6 +229,27 @@ const DAILY_EVENTS := {
 		"line": "不知谁家的风筝断了线，落在纸边上，还挂着半截红绳。"},
 	"stranger": {"name": "陌生人的纸条", "reward": 1,
 		"line": "路边压着一张纸条，上面有一句陌生人留下的话。"},
+	# v21：今天的小事更多样 —— 不再"一种天气只配一种小事"
+	"puddle": {"name": "路边的小水洼", "reward": 2,
+		"line": "路上积了一小汪水，里面装着一小片天。"},
+	"paperboat": {"name": "湖边的纸船", "reward": 2,
+		"line": "湖面上漂着一只折得歪歪的纸船，还没被水打湿。"},
+	"snowman": {"name": "小小的雪人", "reward": 2,
+		"line": "有人堆了个拳头大的雪人，胡萝卜鼻子歪在一边。"},
+	"firefly": {"name": "草丛里的萤火虫", "reward": 2,
+		"line": "草丛里有一点绿光，忽明忽暗，像在等人发现。"},
+	"lantern": {"name": "路灯下的小灯笼", "reward": 2,
+		"line": "路灯边挂着一盏迷路的小灯笼，还亮着暖暖的光。"},
+	"dandelion": {"name": "路边的蒲公英", "reward": 2,
+		"line": "路边一朵蒲公英，风一过就散了一半。"},
+	"cat": {"name": "晒太阳的橘猫", "reward": 2,
+		"line": "一只橘猫占着最暖的那块纸面，尾巴尖轻轻一甩。"},
+	"book": {"name": "长椅上的旧书", "reward": 2,
+		"line": "长椅上摊着一本旧书，风翻到了同一页。"},
+	"pinwheel": {"name": "转个不停的小风车", "reward": 2,
+		"line": "不知谁插了一架纸风车，转得正起劲。"},
+	"shell": {"name": "纸边的贝壳", "reward": 2,
+		"line": "纸边上躺着一枚螺旋小贝壳，凑近还能听见海。"},
 }
 
 const STRANGER_LINES := [
@@ -246,20 +267,42 @@ const DAILY_GONE_TEXT := {
 	"meteor": "流星已经落下去了 —— 明天夜里再抬头看看",
 	"kite": "风筝已经收好了 —— 明天再来看有没有新的",
 	"stranger": "纸条已经收进手账了 —— 看看上面写了什么",
+	"puddle": "水洼里的小片天已经收好了 —— 明天再来看看",
+	"paperboat": "纸船已经靠岸了 —— 明天也许还有新的一只",
+	"snowman": "小雪人已经记在日记里了 —— 明天再来看看",
+	"firefly": "萤火虫飞回草丛了 —— 明天夜里再来",
+	"lantern": "小灯笼已经提走了 —— 明天再来看看",
+	"dandelion": "蒲公英已经吹散了 —— 明天说不定还有一朵",
+	"cat": "橘猫伸了个懒腰走开了 —— 明天也许还来",
+	"book": "旧书已经合上了 —— 明天再来看看",
+	"pinwheel": "小风车已经收好了 —— 明天再来看它转",
+	"shell": "贝壳已经收进口袋了 —— 明天再来看看",
 }
 
 
-## 今天的小事是什么：雨 → 蘑菇；雪 → 脚印；夜里（晴天）→ 流星；白天 → 风筝或纸条
-static func daily_kind(wx_kind: int, hour: float, day: int) -> String:
-	var night: bool = hour >= 20.0 or hour < 5.0
+## 今天的小事是什么（v21：每天从"适合这种天气 / 时段"的几件里挑一件，
+## 不再一种天气只对应一件小事）。同一份（天气、时刻、日期）永远算出同一件。
+const DAILY_RAIN_POOL := ["mushroom", "puddle", "paperboat", "book"]
+const DAILY_SNOW_POOL := ["snowprints", "snowman", "stranger"]
+const DAILY_NIGHT_POOL := ["meteor", "firefly", "lantern", "stranger"]
+const DAILY_DAY_POOL := ["kite", "stranger", "dandelion", "cat", "book",
+	"pinwheel", "shell"]
+
+static func daily_pool(wx_kind: int, hour: float) -> Array:
 	if wx_kind == Weather.Kind.RAIN:
-		return "mushroom"
+		return DAILY_RAIN_POOL
 	if wx_kind == Weather.Kind.SNOW:
-		return "snowprints"
-	if night:
-		return "meteor"
-	var h: int = absi(DeterministicRNG.hash_text("daily_%d" % day)) % 100
-	return "stranger" if h < 35 else "kite"
+		return DAILY_SNOW_POOL
+	var night: bool = hour >= 20.0 or hour < 5.0
+	return DAILY_NIGHT_POOL if night else DAILY_DAY_POOL
+
+
+static func daily_kind(wx_kind: int, hour: float, day: int) -> String:
+	var pool: Array = daily_pool(wx_kind, hour)
+	if pool.is_empty():
+		return "stranger"
+	var h: int = absi(DeterministicRNG.hash_text("daily_%d" % day))
+	return str(pool[h % pool.size()])
 
 
 static func stranger_line(day: int) -> String:
@@ -281,6 +324,26 @@ static func daily_hint(kind: String, got: bool) -> String:
 			return "一只断线的风筝落在纸边上 —— 点它收下"
 		"stranger":
 			return "路边多了一张陌生人的纸条 —— 点它收下"
+		"puddle":
+			return "路边积了一汪小水洼 —— 点它收下"
+		"paperboat":
+			return "湖边漂着一只纸船 —— 点它收下"
+		"snowman":
+			return "雪地里站着个小雪人 —— 点它收下"
+		"firefly":
+			return "草丛里飞着一点萤火 —— 点它收下"
+		"lantern":
+			return "路灯边挂着一盏小灯笼 —— 点它收下"
+		"dandelion":
+			return "路边开了一朵蒲公英 —— 点它收下"
+		"cat":
+			return "一只橘猫在晒太阳 —— 点它收下"
+		"book":
+			return "长椅上摊着一本旧书 —— 点它收下"
+		"pinwheel":
+			return "路边插着一架小风车 —— 点它收下"
+		"shell":
+			return "纸边上躺着一枚小贝壳 —— 点它收下"
 	return "今天的小事"
 
 

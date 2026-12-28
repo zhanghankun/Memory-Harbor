@@ -1673,6 +1673,16 @@ func _ready() -> void:
 		_pavetest()
 		return
 
+	# 出图 / 验收（v21）：周报与年报的长图分享 + 报告面板本身（要真窗口渲染，不用 --headless）
+	if "--reportshottest" in OS.get_cmdline_user_args():
+		_reportshottest()
+		return
+
+	# 出图 / 验收（v21）：调整房屋的五颗大箭头（要真窗口渲染）
+	if "--adjshot" in OS.get_cmdline_user_args():
+		_adjshot()
+		return
+
 	# 验收：云备份包把该账号的共建港湾数据一起打进去（v20）
 	if "--packtest" in OS.get_cmdline_user_args():
 		_packtest()
@@ -3495,6 +3505,68 @@ func _pavetest() -> void:
 	get_tree().quit()
 
 
+## v21：出图 / 验收 —— 调整房屋的五颗箭头（中心四方向 + 屋顶旋转）
+func _adjshot() -> void:
+	community.no_save = true
+	var g := city.nearest_free(Vector2i.ZERO)
+	city.add_note(g, {"text": "测试调整箭头的房子，看看五颗箭头好不好点。",
+		"ts": int(Time.get_unix_time_from_system()), "mood": 1}, 1, 7, "home")
+	_rebuild(NO_GRID)
+	_open_adjust(g)
+	for i in 8:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	if img != null:
+		var pp := ProjectSettings.globalize_path("user://_adj_shot.png")
+		img.save_png(pp)
+		print("ADJSHOT at=%s grid=%s" % [pp, str(g)])
+	get_tree().quit()
+
+
+## v21：出图 / 验收 —— 周报 / 年报面板截图 + 长图（分享用）是否排得出来
+func _reportshottest() -> void:
+	community.no_save = true
+	var now := int(Time.get_unix_time_from_system())
+	var ws := _week_start_l(now)
+	var saved: Array = _notes.duplicate(true)
+	_notes.clear()
+	for i in 7:
+		_notes.append({"text": "这是第 %d 天写下的一件小事，今天也认真过日子了。" % (i + 1),
+			"ts": ws + i * 86400 + (9 + i) * 3600 + 5 * 60,
+			"mood": i % 4, "gx": i, "gz": 0, "kind": "home", "page": 0,
+			"by": "测试"})
+	_show_weekly_range([ws, ws + 7 * 86400])
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var img: Image = await _compose_report_long_image()
+	if img != null:
+		var pp := ProjectSettings.globalize_path("user://_report_long.png")
+		img.save_png(pp)
+		print("REPORTSHOT long=%dx%d at=%s" % [img.get_width(), img.get_height(), pp])
+	else:
+		print("REPORTSHOT long=null")
+	_show_yearly(int(_local_dt(now)["year"]))
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var yimg: Image = await _compose_report_long_image()
+	if yimg != null:
+		var p2 := ProjectSettings.globalize_path("user://_report_year_long.png")
+		yimg.save_png(p2)
+		print("REPORTSHOT year=%dx%d at=%s" % [yimg.get_width(), yimg.get_height(), p2])
+	else:
+		print("REPORTSHOT year=null")
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var scr := get_viewport().get_texture().get_image()
+	if scr != null:
+		var p3 := ProjectSettings.globalize_path("user://_report_panel.png")
+		scr.save_png(p3)
+		print("REPORTSHOT panel=%dx%d at=%s" % [scr.get_width(), scr.get_height(), p3])
+	_notes = saved
+	get_tree().quit()
+
+
 ## v20：年报 —— 全年心事数 / 最早最晚 / 各心情颜色篇数 + 暖心的话 / 最后一张是 3D 城
 func _yearlytest() -> void:
 	community.no_save = true
@@ -3623,7 +3695,31 @@ func _searchtest() -> void:
 	if n1 != 2 or n2 != 1 or n3 != 1 or not empty_ok or n5 != 2:
 		bad.append("book_search n=%s,%s,%s,%s,%s empty_ok=%s(要 2,1,1,空状态,2)" % [
 			n1, n2, n3, n4, n5, str(empty_ok)])
+	# v21：书页上的「年报」入口删掉了（统一收到左上 ✉ 下拉里）
+	if _nb_book_menu != null:
+		for bb in _nb_book_menu.find_children("*", "Button", true, false):
+			if (bb as Button).text.contains("年报"):
+				bad.append("book_still_has_year_btn")
+				break
 	_close_nb_note_page()
+
+	# v21：✉ 下拉菜单 —— 三个选项（明信片 / 周报 / 年报），共建城多一个「周报明信片」
+	_toggle_paper_menu()
+	var pm_n: int = _paper_menu.find_children("*", "Button", true, false).size() \
+		if _paper_menu != null else -1
+	if _paper_menu == null or not _paper_menu.visible or pm_n != 4:
+		bad.append("paper_menu vis=%s n=%d" % [
+			str(_paper_menu.visible if _paper_menu != null else false), pm_n])
+	if _paper_shared_btn == null or _paper_shared_btn.visible:
+		bad.append("paper_menu_shared_visible_in_private")
+	_toggle_paper_menu()
+	if _paper_menu != null and _paper_menu.visible:
+		bad.append("paper_menu_not_closing")
+	# 共建港湾列表行里不再有「周报明信片」那个小链接
+	for bb2 in _start_shared_list.find_children("*", "Button", true, false) if _start_shared_list != null else []:
+		if (bb2 as Button).text.contains("周报明信片"):
+			bad.append("shared_row_still_has_postcard")
+			break
 
 	# 共建港湾搜索结果行：3 座城的字典进去 → 应该出现 3 行；点卡片里的按钮不崩
 	var fake: Array = [
@@ -5216,6 +5312,16 @@ func _weeklytest() -> void:
 	if pages.is_empty() or str(pages[0].get("kind", "")) != "overview" \
 			or int(pages[0].get("total", -1)) != 5 or int(pages[0].get("colors", -1)) != 3:
 		bad.append("overview=%s" % str(pages[0] if not pages.is_empty() else {}))
+	# v21：「共 N 篇」右边周一…周日的日历：有笔记的那几天打勾（周二～周六）
+	var marks: Variant = pages[0].get("days", []) if not pages.is_empty() else []
+	if typeof(marks) != TYPE_ARRAY or (marks as Array).size() != 7:
+		bad.append("week_days=%s" % str(marks))
+	else:
+		var want_marks := [false, true, true, true, true, true, false]
+		for mi in 7:
+			if bool((marks as Array)[mi]) != bool(want_marks[mi]):
+				bad.append("week_marks=%s" % str(marks))
+				break
 
 	var joy := {}
 	var calm := {}
@@ -7152,6 +7258,8 @@ func _on_window_resize() -> void:
 	_apply_ui_scale()
 	# 转屏 / 分屏 / 刘海高度变了：安全区要重算
 	_apply_safe_area()
+	# v21：手机自动弹出的打字框会让视口改尺寸 —— 引导卡 / 圈跟着重新摆，避免错位
+	call_deferred("_reflow_guide_after_resize")
 
 
 ## 刘海 / 状态栏 / 底部手势条的安全区。
@@ -8718,6 +8826,7 @@ func _process(delta: float) -> void:
 	_tick_decor_life(delta)
 	_tick_decor_rebuild(delta)
 	_tick_welcome_fx(delta)
+	_tick_guide_guard()
 	_adjust_arrow_tick()
 	_fix_guide_overlap()
 	_tick_sky(delta)
@@ -9055,7 +9164,8 @@ func _daily_pick_cell(kind: String) -> Vector2i:
 			free.append(g)
 			if city.lake_sides(g) > 0:
 				beside.append(g)
-	var pool: Array = beside if kind == "mushroom" and not beside.is_empty() else free
+	var near_water := kind == "mushroom" or kind == "paperboat" or kind == "puddle"
+	var pool: Array = beside if near_water and not beside.is_empty() else free
 	if pool.is_empty():
 		return NO_GRID
 	return pool[absi(DeterministicRNG.hash_text("daily_%d" % dk)) % pool.size()]
@@ -9284,6 +9394,141 @@ func _build_daily(kind: String) -> void:
 			pebble.radius = 0.055
 			pebble.height = 0.08
 			_daily_add(node, pebble, Vector3(-0.12, 0.07, -0.04), Color("9a958a"))
+		"puddle":
+			var pud := CylinderMesh.new()
+			pud.top_radius = 0.30
+			pud.bottom_radius = 0.32
+			pud.height = 0.02
+			_daily_add(node, pud, Vector3(0, 0.012, 0), Color("9fc9dc"))
+			var glint := BoxMesh.new()
+			glint.size = Vector3(0.16, 0.006, 0.03)
+			_daily_add(node, glint, Vector3(0.05, 0.03, 0.04), Color("ffffff"), Vector3(0, 18, 0))
+		"paperboat":
+			var hull := BoxMesh.new()
+			hull.size = Vector3(0.32, 0.08, 0.14)
+			_daily_add(node, hull, Vector3(0, 0.08, 0), Color("fbf6ea"), Vector3(0, 20, 0))
+			var sail := BoxMesh.new()
+			sail.size = Vector3(0.05, 0.20, 0.16)
+			_daily_add(node, sail, Vector3(0.02, 0.18, 0), Color("fdfbf4"), Vector3(0, 20, 0))
+			var sail2 := BoxMesh.new()
+			sail2.size = Vector3(0.05, 0.14, 0.10)
+			_daily_add(node, sail2, Vector3(-0.06, 0.16, 0.03), Color("f2e8d5"), Vector3(0, 20, 0))
+		"snowman":
+			var sb1 := SphereMesh.new()
+			sb1.radius = 0.17
+			sb1.height = 0.28
+			_daily_add(node, sb1, Vector3(0, 0.13, 0), Color("f8fbff"))
+			var sb2 := SphereMesh.new()
+			sb2.radius = 0.12
+			sb2.height = 0.20
+			_daily_add(node, sb2, Vector3(0, 0.34, 0), Color("f8fbff"))
+			var nose := CylinderMesh.new()
+			nose.top_radius = 0.002
+			nose.bottom_radius = 0.022
+			nose.height = 0.10
+			_daily_add(node, nose, Vector3(0, 0.35, -0.14), Color("ef8a3c"), Vector3(90, 0, 0))
+			var scarf := CylinderMesh.new()
+			scarf.top_radius = 0.085
+			scarf.bottom_radius = 0.09
+			scarf.height = 0.035
+			_daily_add(node, scarf, Vector3(0, 0.27, 0), Color("d9534a"))
+		"firefly":
+			for fp in [Vector3(0, 0.34, 0), Vector3(0.14, 0.44, -0.06), Vector3(-0.12, 0.30, 0.08)]:
+				var fg := SphereMesh.new()
+				fg.radius = 0.035
+				fg.height = 0.07
+				_daily_add(node, fg, fp, Color("e9f78a"), Vector3.ZERO, true)
+			var fglow := MeshInstance3D.new()
+			fglow.mesh = GhibliStyle.glow_patch(0.42, 0.42, "xz", Color(0.82, 1.0, 0.45, 0.45), 20)
+			fglow.material_override = GhibliStyle.light_pool_material()
+			fglow.position = Vector3(0, 0.36, 0)
+			fglow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			node.add_child(fglow)
+		"lantern":
+			var lst := CylinderMesh.new()
+			lst.top_radius = 0.10
+			lst.bottom_radius = 0.11
+			lst.height = 0.22
+			_daily_add(node, lst, Vector3(0, 0.20, 0), Color("e8704a"), Vector3.ZERO, true)
+			var ltop := CylinderMesh.new()
+			ltop.top_radius = 0.05
+			ltop.bottom_radius = 0.11
+			ltop.height = 0.06
+			_daily_add(node, ltop, Vector3(0, 0.34, 0), Color("8a6a4a"))
+			_daily_add(node, ltop, Vector3(0, 0.06, 0), Color("8a6a4a"), Vector3(180, 0, 0))
+			var lpost := CylinderMesh.new()
+			lpost.top_radius = 0.012
+			lpost.bottom_radius = 0.012
+			lpost.height = 0.26
+			_daily_add(node, lpost, Vector3(0.14, 0.13, 0), Color("7b5c42"))
+			var larm := BoxMesh.new()
+			larm.size = Vector3(0.16, 0.02, 0.02)
+			_daily_add(node, larm, Vector3(0.07, 0.27, 0), Color("7b5c42"))
+		"dandelion":
+			var dst := CylinderMesh.new()
+			dst.top_radius = 0.015
+			dst.bottom_radius = 0.02
+			dst.height = 0.26
+			_daily_add(node, dst, Vector3(0, 0.13, 0), Color("7fa06a"))
+			var puff := SphereMesh.new()
+			puff.radius = 0.11
+			puff.height = 0.20
+			_daily_add(node, puff, Vector3(0, 0.31, 0), Color("fbfaf2"))
+			var puff2 := SphereMesh.new()
+			puff2.radius = 0.045
+			puff2.height = 0.08
+			_daily_add(node, puff2, Vector3(0.14, 0.42, 0.02), Color("fffdf6"))
+		"cat":
+			var cbody := BoxMesh.new()
+			cbody.size = Vector3(0.24, 0.14, 0.16)
+			_daily_add(node, cbody, Vector3(0, 0.10, 0), Color("e8a25a"), Vector3(0, 18, 0))
+			var chead := SphereMesh.new()
+			chead.radius = 0.095
+			chead.height = 0.16
+			_daily_add(node, chead, Vector3(0.14, 0.20, -0.02), Color("f0b06a"))
+			for ear in [0.08, 0.18]:
+				var em := CylinderMesh.new()
+				em.top_radius = 0.002
+				em.bottom_radius = 0.03
+				em.height = 0.06
+				_daily_add(node, em, Vector3(ear, 0.29, -0.02), Color("e8a25a"))
+			var ctail := CylinderMesh.new()
+			ctail.top_radius = 0.02
+			ctail.bottom_radius = 0.025
+			ctail.height = 0.20
+			_daily_add(node, ctail, Vector3(-0.14, 0.10, 0.10), Color("e0954f"), Vector3(0, 0, 55))
+		"book":
+			var bpg := BoxMesh.new()
+			bpg.size = Vector3(0.28, 0.035, 0.20)
+			_daily_add(node, bpg, Vector3(0, 0.04, 0), Color("f6f0df"), Vector3(0, 16, 0))
+			var bcv := BoxMesh.new()
+			bcv.size = Vector3(0.30, 0.014, 0.22)
+			_daily_add(node, bcv, Vector3(0, 0.018, 0), Color("8c5a44"), Vector3(0, 16, 0))
+			var bmk := BoxMesh.new()
+			bmk.size = Vector3(0.03, 0.012, 0.14)
+			_daily_add(node, bmk, Vector3(0.06, 0.064, 0.0), Color("d9534a"), Vector3(0, 16, 0))
+		"pinwheel":
+			var pst := CylinderMesh.new()
+			pst.top_radius = 0.012
+			pst.bottom_radius = 0.016
+			pst.height = 0.34
+			_daily_add(node, pst, Vector3(0, 0.17, 0), Color("8d6a4b"))
+			var pcs := [Color("e8637a"), Color("f2d27a"), Color("7bb0d6"), Color("8fc28a")]
+			for pi in 4:
+				var vane := BoxMesh.new()
+				vane.size = Vector3(0.13, 0.11, 0.01)
+				var ang: float = float(pi) * 90.0
+				_daily_add(node, vane, Vector3(0.055 * cos(deg_to_rad(ang - 45.0)),
+					0.34 + 0.055 * sin(deg_to_rad(ang - 45.0)), 0), pcs[pi],
+					Vector3(0, 0, ang))
+		"shell":
+			var shm := SphereMesh.new()
+			shm.radius = 0.14
+			shm.height = 0.10
+			_daily_add(node, shm, Vector3(0, 0.05, 0), Color("f3d8cf"))
+			var shl := BoxMesh.new()
+			shl.size = Vector3(0.02, 0.06, 0.20)
+			_daily_add(node, shl, Vector3(0.02, 0.055, 0), Color("e9bfb2"), Vector3(0, 30, 0))
 		"meteor":
 			_build_meteor(node)
 	# 放大一点 + 脚下一圈暖光：一格的空地本来就大，原来的小东西太不显眼
@@ -10579,13 +10824,16 @@ func _note_can_edit(n: Dictionary) -> bool:
 func _house_is_mine(g: Vector2i) -> bool:
 	if not city.is_built(g):
 		return false
-	for n in city.cells[g]["notes"]:
-		if typeof(n) != TYPE_DICTIONARY:
-			continue
-		var by := str((n as Dictionary).get("by", "")).strip_edges()
-		if not by.is_empty() and by != ACCOUNT.current:
-			return false
-	return true
+	# v21：共建港湾里别人可以在你的住宅上加层 —— 这栋楼归"一楼（最先落成）那条"
+	# 的作者管：替他加层的朋友不会因此变成房主，原房主也仍然能调整 / 搬家 / 拆掉。
+	var arr: Array = city.cells[g].get("notes", [])
+	if arr.is_empty():
+		return true
+	var first: Variant = arr[0]
+	if typeof(first) != TYPE_DICTIONARY:
+		return true
+	var by0 := str((first as Dictionary).get("by", "")).strip_edges()
+	return by0.is_empty() or by0 == ACCOUNT.current
 
 
 ## 这栋房子是谁写的（锁住提示用；自己的返回空串）
@@ -11782,15 +12030,135 @@ func _build_sticky_col() -> void:
 	# 第五颗：明信片 —— 拍一张带一句话的明信片，能存相册也能分享
 	_post_btn = Button.new()
 	_post_btn.text = "✉"
-	_post_btn.tooltip_text = "把这座港湾拍成一张明信片"
+	_post_btn.tooltip_text = "明信片 / 周报 / 年报"
 	_post_btn.focus_mode = Control.FOCUS_NONE
-	_post_btn.pressed.connect(_open_postcard)
+	# v21：✉ 变成一个下拉入口 —— 明信片、周报、年报（共建城还有周报明信片）
+	_post_btn.pressed.connect(_toggle_paper_menu)
 	col.add_child(_post_btn)
 
 	for b in [_help_btn, _cam_reset_btn, _music_btn, _peek_btn, _post_btn]:
 		if b == null or not is_instance_valid(b):
 			continue
 		_style_sticky(b)
+
+
+## v21：✉ 下拉菜单（和「天气」那个下拉一个做法）：明信片 / 周报 / 年报 / 周报明信片
+var _paper_menu: PanelContainer = null
+var _paper_shared_btn: Button = null
+
+
+func _toggle_paper_menu() -> void:
+	if _paper_menu == null or not is_instance_valid(_paper_menu):
+		_build_paper_menu()
+	if _paper_menu.visible:
+		_paper_menu.visible = false
+		return
+	if _weather_menu != null and is_instance_valid(_weather_menu) and _weather_menu.visible:
+		_close_weather_menu()
+	# 共建城专属的「周报明信片」（从港湾列表里搬进来的）
+	if _paper_shared_btn != null and is_instance_valid(_paper_shared_btn):
+		_paper_shared_btn.visible = ACCOUNT.mode == "shared" \
+			and not ACCOUNT.shared_code.is_empty()
+	_paper_menu.visible = true
+	_paper_menu.reset_size()
+	_layout_paper_menu()
+	_paper_menu.move_to_front()
+	_paper_menu.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(_paper_menu, "modulate:a", 1.0, 0.14)
+
+
+func _layout_paper_menu() -> void:
+	if _paper_menu == null or not is_instance_valid(_paper_menu):
+		return
+	if _post_btn == null or not is_instance_valid(_post_btn):
+		return
+	var br: Rect2 = _ui_rect(_post_btn)
+	var ms: Vector2 = _paper_menu.size
+	var vp: Vector2 = _ui.size
+	var x: float = clampf(br.end.x + 8.0, 8.0, maxf(8.0, vp.x - ms.x - 8.0))
+	var y: float = clampf(br.position.y + br.size.y * 0.5 - ms.y * 0.5,
+		8.0, maxf(8.0, vp.y - ms.y - 8.0))
+	_paper_menu.position = Vector2(x, y)
+
+
+func _paper_menu_opt(text: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(150, 36)
+	b.add_theme_font_size_override("font_size", 14)
+	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_blue_note_btn(b, 6.0)
+	_hover_pop(b, 1.04)
+	b.pressed.connect(func():
+		if _paper_menu != null and is_instance_valid(_paper_menu):
+			_paper_menu.visible = false
+		cb.call())
+	return b
+
+
+func _build_paper_menu() -> void:
+	_paper_menu = PanelContainer.new()
+	_paper_menu.name = "PaperMenu"
+	var msb := StyleBoxTexture.new()
+	msb.texture = NB_GRID_PAPER
+	msb.texture_margin_left = 1
+	msb.texture_margin_right = 1
+	msb.texture_margin_top = 1
+	msb.texture_margin_bottom = 1
+	msb.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_TILE
+	msb.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_TILE
+	msb.content_margin_left = 7
+	msb.content_margin_right = 7
+	msb.content_margin_top = 8
+	msb.content_margin_bottom = 8
+	msb.expand_margin_left = 2.0
+	msb.expand_margin_right = 2.0
+	msb.expand_margin_bottom = 3.0
+	_paper_menu.add_theme_stylebox_override("panel", msb)
+	_paper_menu.visible = false
+	_paper_menu.z_index = 22
+	_ui.add_child(_paper_menu)
+
+	var shade := Panel.new()
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.offset_top = 4
+	shade.offset_left = 3
+	shade.offset_right = -3
+	var ssb := _flat(Color(0.30, 0.24, 0.17, 0.20), 10)
+	shade.add_theme_stylebox_override("panel", ssb)
+	shade.show_behind_parent = true
+	_paper_menu.add_child(shade)
+
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	_paper_menu.add_child(v)
+	v.add_child(_paper_menu_opt("明信片", _paper_menu_postcard))
+	v.add_child(_paper_menu_opt("周报", _paper_menu_weekly))
+	v.add_child(_paper_menu_opt("年报", _paper_menu_yearly))
+	_paper_shared_btn = _paper_menu_opt("周报明信片", _paper_menu_shared_weekly)
+	_paper_shared_btn.visible = false
+	v.add_child(_paper_shared_btn)
+
+
+func _paper_menu_postcard() -> void:
+	_open_postcard()
+
+
+func _paper_menu_weekly() -> void:
+	var now := int(Time.get_unix_time_from_system())
+	var ws := _week_start_l(now)
+	_show_weekly_range([ws, ws + 7 * 86400])
+
+
+func _paper_menu_yearly() -> void:
+	_show_yearly(0)
+
+
+func _paper_menu_shared_weekly() -> void:
+	_open_weekly_postcard("")
 
 
 func _style_sticky(b: Button) -> void:
@@ -12989,10 +13357,18 @@ func _tour_place(attempt: int = 0) -> void:
 	var r := _tour_target_rect()
 	var found: bool = r.size != Vector2.ZERO
 	if not found:
+		# v21：目标控件根本不在 / 被别的页面盖住时，不要硬把气泡摆到屏幕正中
+		# （手机上自动弹键盘 / 打开写心事页时，它就会错位压在别的页面上）——
+		# 隐藏掉，等目标重新出现（_refresh_guide）再出来。
+		var tc: Control = _tour_target_ctrl()
+		if tc == null or not is_instance_valid(tc) or not tc.is_visible_in_tree():
+			_guide.visible = false
+			return
 		if attempt < 6:
 			call_deferred("_tour_place", attempt + 1)
 			return
-		r = Rect2(_ui.size * 0.5 - Vector2(96, 66), Vector2(192, 132))
+		_guide.visible = false
+		return
 	var vp: Vector2 = _ui.size
 	var card_w: float = minf(320.0, maxf(200.0, vp.x - 24.0))
 	_coach_card.size = Vector2(card_w, 0)
@@ -13156,6 +13532,76 @@ func _dismiss_guide() -> void:
 
 
 ## 显示条件：还没看过（guide 0/1）、而且没有被别的面板盖住
+## v21：共建参观引导期间，哪些弹窗 / 页面摊开时必须先把气泡收起来（写心事页、详情页、周报…）
+func _guide_blocked_by_popup() -> bool:
+	if _modal != null and _modal.visible:
+		return true
+	if _detail != null and _detail.visible:
+		return true
+	if _help != null and _help.visible:
+		return true
+	if _postcard_panel != null and _postcard_panel.visible:
+		return true
+	if _weekly != null and _weekly.visible:
+		return true
+	if _notes_panel != null and _notes_panel.visible:
+		return true
+	if _shop_panel != null and _shop_panel.visible:
+		return true
+	if _play_panel != null and _play_panel.visible:
+		return true
+	if _community_panel != null and _community_panel.visible:
+		return true
+	if _ach_panel != null and _ach_panel.visible:
+		return true
+	if _cel_panel != null and _cel_panel.visible:
+		return true
+	if _game_overlay != null and _game_overlay.visible:
+		return true
+	if _adjust != null and _adjust.visible:
+		return true
+	if _welcome != null and is_instance_valid(_welcome) and _welcome.visible:
+		return true
+	if _paper_menu != null and is_instance_valid(_paper_menu) and _paper_menu.visible:
+		return true
+	if _weather_menu != null and is_instance_valid(_weather_menu) and _weather_menu.visible:
+		return true
+	return false
+
+
+var _guide_was_blocked := false
+
+## 每帧兜底：参观引导被弹窗挡住就藏，弹窗关掉再请回来（不依赖每个弹窗记得调 _refresh_guide）
+func _tick_guide_guard() -> void:
+	if _guide == null or not is_instance_valid(_guide):
+		return
+	var in_tour: bool = _pre_tour_active() \
+		or (community.tut_shared >= 1 and community.tut_shared <= 10)
+	if not in_tour:
+		_guide_was_blocked = false
+		return
+	if _guide_blocked_by_popup():
+		if _guide.visible:
+			_guide.visible = false
+		_guide_was_blocked = true
+	elif _guide_was_blocked:
+		_guide_was_blocked = false
+		_refresh_guide()
+
+
+## v21：视口尺寸变了（手机自动弹键盘 / 收键盘、转屏、分屏）→ 把引导卡重新摆一次，
+## 不再让它在键盘弹起后停在旧位置压住输入框 / 错位
+func _reflow_guide_after_resize() -> void:
+	if _guide == null or not is_instance_valid(_guide) or not _guide.visible:
+		return
+	if _coach_card == null or not is_instance_valid(_coach_card) or not _coach_card.visible:
+		return
+	if _pre_tour_active() or (community.tut_shared >= 1 and community.tut_shared <= 10):
+		_tour_place(0)
+	elif _coach_step >= 0:
+		_coach_place(0)
+
+
 func _refresh_guide() -> void:
 	if _guide == null or _coach_card == null:
 		return
@@ -13171,6 +13617,9 @@ func _refresh_guide() -> void:
 		return
 	# v14：新手教程前半步（选港湾页先点私人港湾）/ 后半段（共建港湾参观）
 	if _pre_tour_active() or (community.tut_shared >= 1 and community.tut_shared <= 10):
+		if _guide_blocked_by_popup():
+			_guide.visible = false
+			return
 		_tour_show()
 		return
 	if community.tut_shared == 11:
@@ -13879,11 +14328,26 @@ func _build_weekly() -> void:
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(gap)
 
+	# v21：分享长图（周报 / 年报通用）—— 手机走系统分享面板选微信，好友点开就能看长图
+	_weekly_share_btn = Button.new()
+	_weekly_share_btn.focus_mode = Control.FOCUS_NONE
+	_weekly_share_btn.text = "分享到微信" if OS.get_name() == "Android" else "分享长图"
+	_weekly_share_btn.tooltip_text = "把这份报告排成一张长图，可以直接分享到微信"
+	_weekly_share_btn.custom_minimum_size = Vector2(116, 44)
+	_weekly_share_btn.add_theme_font_size_override("font_size", 14)
+	_blue_note_btn(_weekly_share_btn, 8.0)
+	_weekly_share_btn.add_theme_color_override("font_color", Color(0.16, 0.24, 0.34))
+	_weekly_share_btn.add_theme_color_override("font_hover_color", Color(0.10, 0.17, 0.26))
+	_weekly_share_btn.add_theme_color_override("font_pressed_color", Color(0.10, 0.17, 0.26))
+	_weekly_share_btn.pressed.connect(_report_share_long_image)
+	row.add_child(_weekly_share_btn)
+
 	var ok := Button.new()
 	ok.text = "嗯，下周见"
 	ok.custom_minimum_size = Vector2(140, 44)
 	ok.pressed.connect(func(): _weekly.visible = false; _refresh_guide())
 	row.add_child(ok)
+	_weekly_ok_btn = ok
 
 
 ## 滚动条调细：它是"下面还有"的提示，不该比正文抢眼。
@@ -13955,8 +14419,16 @@ func _weekly_build_pages(from: int, to: int) -> Array:
 	if int(st["total"]) <= 0:
 		pages.append({"kind": "empty", "from": from, "to": to})
 		return pages
+	# v21：周一…周日，有笔记的那天打勾（「共 N 篇」右边的周历）
+	var marks: Array = [false, false, false, false, false, false, false]
+	for n in _notes:
+		var nts: int = int(n.get("ts", 0))
+		if nts < from or nts >= to:
+			continue
+		var wd: int = int(_local_dt(nts)["weekday"])     # 0 = 周日
+		marks[(wd + 6) % 7] = true
 	pages.append({"kind": "overview", "total": int(st["total"]),
-		"colors": int(st["colors"]), "from": from, "to": to})
+		"colors": int(st["colors"]), "from": from, "to": to, "days": marks})
 	for m in st["moods"]:
 		pages.append({"kind": "mood", "mood": int(m["mood"]), "count": int(m["count"]),
 			"first": int(m["first"]), "last": int(m["last"])})
@@ -13975,6 +14447,9 @@ func _weekly_build_pages(from: int, to: int) -> Array:
 ## + 一句暖心的话，最后放这张"城市的 3D 图片"，并能生成一个好友点开就能转着看的分享链接。
 ## --------------------------------------------------------------------------
 var _report_mode := "week"
+var _weekly_ok_btn: Button
+var _weekly_share_btn: Button
+var _report_share_busy := false
 var _year_year := 0
 var _year_shot_tex: Texture2D
 var _year_share_url := ""
@@ -14070,6 +14545,8 @@ func _show_yearly(year: int = 0) -> void:
 	_year_shot_tex = null
 	_weekly_pages = _yearly_build_pages(year)
 	_weekly_title.text = "%d 年的小报告" % year
+	if _weekly_ok_btn != null and is_instance_valid(_weekly_ok_btn):
+		_weekly_ok_btn.text = "嗯，明年见"
 	_weekly_sub.visible = true
 	_weekly_sub.text = "%d 年 1 月 1 日 – %d 年 12 月 31 日" % [year, year]
 	_weekly_render_cards()
@@ -14078,6 +14555,152 @@ func _show_yearly(year: int = 0) -> void:
 	_year_shot_tex = await _yearly_capture_3d()
 	if _weekly.visible and _report_mode == "year" and _year_year == year:
 		_weekly_render_cards()
+
+
+## v21：把当前摊开的报告（周报 / 年报）排成一张长图，手机走系统分享（可选微信）
+## 好友点开看到的就是完整长图；桌面另存到「图片/记忆港湾周报」。
+func _report_share_long_image() -> void:
+	if _report_share_busy:
+		return
+	if _weekly == null or _weekly_pages.is_empty():
+		_toast("报告还没准备好")
+		return
+	_report_share_busy = true
+	_toast("正在生成长图…")
+	var img: Image = await _compose_report_long_image()
+	_report_share_busy = false
+	if img == null or img.is_empty():
+		_toast("长图没生成出来，再试一次")
+		return
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_postcard_dir()))
+	var stamp := Time.get_datetime_string_from_system().replace("-", "").replace(":", "").replace("T", "_")
+	var rk := "year" if _report_mode == "year" else "week"
+	var fn := "report_%s_%s.png" % [rk, stamp]
+	var path := "%s/%s" % [_postcard_dir(), fn]
+	var abs_path := ProjectSettings.globalize_path(path)
+	if img.save_png(abs_path) != OK:
+		_toast("长图存不下来（磁盘满了？）")
+		return
+	if OS.get_name() == "Android" and Engine.has_singleton("JavaClassWrapper"):
+		var wrapper = Engine.get_singleton("JavaClassWrapper")
+		var cls = wrapper.wrap("com.pengchengai.memoryharbor.HarborDiag") if wrapper != null else null
+		if cls != null:
+			var r := str(cls.savePostcardAndShare(abs_path, fn))
+			if r.begins_with("ok:"):
+				_toast("长图已存进相册 —— 选微信发给好友吧")
+			else:
+				_toast("长图生成好了，分享面板没弹出来：" + r)
+			return
+	if _is_web():
+		_toast("长图已生成（存在游戏存档里）")
+		return
+	var pdir := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES)
+	if pdir.is_empty():
+		pdir = OS.get_user_data_dir()
+	var dest_dir := pdir.path_join("记忆港湾周报")
+	DirAccess.make_dir_recursive_absolute(dest_dir)
+	var dest := dest_dir.path_join(fn)
+	if DirAccess.copy_absolute(abs_path, dest) == OK:
+		_toast("长图已存到「图片/记忆港湾周报」：%s" % dest)
+	else:
+		_toast("长图已生成：%s" % abs_path)
+
+
+## 离屏把报告排成长图（复用 _weekly_render_cards：临时把 _weekly_body / _weekly_w 指到离屏容器）
+func _compose_report_long_image() -> Image:
+	if DisplayServer.get_name() == "headless":
+		return null
+	var is_year: bool = _report_mode == "year"
+	var title_text: String = ("%d 年的小报告" % _year_year) if is_year else "这周的小报告"
+	var sub_text := ""
+	if _weekly_sub != null and is_instance_valid(_weekly_sub):
+		sub_text = _weekly_sub.text
+	var W := 450
+	var vp := SubViewport.new()
+	vp.name = "ReportLongVP"
+	vp.size = Vector2i(W, 600)
+	vp.transparent_bg = false
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(vp)
+	var root := Control.new()
+	root.size = Vector2(W, 600)
+	root.theme = _ui.theme
+	vp.add_child(root)
+	var bg := ColorRect.new()
+	bg.color = Color(0.985, 0.973, 0.941)
+	bg.size = Vector2(W, 600)
+	root.add_child(bg)
+	var pad := 18.0
+	var tv := VBoxContainer.new()
+	tv.position = Vector2(pad, pad)
+	tv.size = Vector2(W - pad * 2.0, 0)
+	tv.add_theme_constant_override("separation", 6)
+	root.add_child(tv)
+	var tl := Label.new()
+	tl.text = title_text
+	tl.add_theme_font_size_override("font_size", 24)
+	tl.add_theme_color_override("font_color", INK)
+	tv.add_child(tl)
+	if not sub_text.is_empty():
+		var sl := Label.new()
+		sl.text = sub_text
+		sl.add_theme_font_size_override("font_size", 13)
+		sl.add_theme_color_override("font_color", INK_SOFT)
+		tv.add_child(sl)
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, 4)
+	tv.add_child(spacer)
+	var body := VBoxContainer.new()
+	body.custom_minimum_size = Vector2(W - pad * 2.0, 0)
+	body.add_theme_constant_override("separation", 0)
+	tv.add_child(body)
+	var foot := Label.new()
+	foot.text = "记忆港湾 · 张翰堃（追花开） · 把心事写成一栋栋房子"
+	foot.add_theme_font_size_override("font_size", 12)
+	foot.add_theme_color_override("font_color", INK_SOFT)
+	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	foot.custom_minimum_size = Vector2(W - pad * 2.0, 0)
+	tv.add_child(foot)
+	var old_body = _weekly_body
+	var old_box = _weekly_card_box
+	var old_scroll = _weekly_scroll
+	var old_w: float = _weekly_w
+	_weekly_w = W - pad * 2.0 + 14.0
+	_weekly_body = body
+	_weekly_card_box = null
+	_weekly_scroll = null
+	_weekly_render_cards()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var body_h: float = maxf(10.0, body.get_combined_minimum_size().y)
+	var need: float = pad * 2.0 + 6.0 * float(maxi(0, tv.get_child_count() - 1)) + 8.0
+	for ch in tv.get_children():
+		if ch == body:
+			need += body_h
+		elif ch is Control:
+			var ctl := ch as Control
+			need += maxf(ctl.get_combined_minimum_size().y, ctl.size.y)
+	var H: int = clampi(int(ceil(need)) + 8, 240, 14000)
+	vp.size = Vector2i(W, H)
+	root.size = Vector2(W, H)
+	bg.size = Vector2(W, H)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var img: Image = null
+	if vp.get_texture() != null:
+		img = vp.get_texture().get_image()
+	_weekly_body = old_body
+	_weekly_card_box = old_box
+	_weekly_scroll = old_scroll
+	_weekly_w = old_w
+	vp.queue_free()
+	if img == null or img.is_empty():
+		return null
+	if img.get_height() > H:
+		img = img.get_region(Rect2i(0, 0, img.get_width(), H))
+	img.convert(Image.FORMAT_RGB8)
+	return img
 
 
 func _yearly_showcase_payload() -> Dictionary:
@@ -14090,12 +14713,61 @@ func _yearly_showcase_payload() -> Dictionary:
 		var nd: Dictionary = n
 		if bool(nd.get("deleted", false)):
 			continue
-		arr.append({"x": int(nd.get("gx", 0)), "z": int(nd.get("gz", 0)),
-			"m": int(nd.get("mood", MoodPalette.Mood.NEUTRAL)), "p": int(nd.get("page", 0))})
+		arr.append([int(nd.get("gx", 0)), int(nd.get("gz", 0)),
+			int(nd.get("mood", MoodPalette.Mood.NEUTRAL)), int(nd.get("page", 0))])
+	# 全年统计（和年报面板同一份口径）：篇数 / 颜色数 / 最早最晚 / 各心情篇数
+	var r := _year_range(_year_year if _year_year > 0 else int(_local_dt(int(Time.get_unix_time_from_system()))["year"]))
+	var from := int(r[0])
+	var to := int(r[1])
+	var st := _weekly_stats(from, to)
+	var earliest := -1
+	var latest := -1
+	var e_sec := 1 << 30
+	var l_sec := -1
+	for n in _notes:
+		var ts: int = int(n.get("ts", 0))
+		if ts < from or ts >= to:
+			continue
+		var so: int = _secs_of_day_l(ts)
+		if so < e_sec:
+			e_sec = so
+			earliest = ts
+		if so > l_sec:
+			l_sec = so
+			latest = ts
+	var moods: Array = []
+	for m in st["moods"]:
+		moods.append({"m": int(m["mood"]), "c": int(m["count"])})
+	var stats := {
+		"total": int(st["total"]), "colors": int(st["colors"]),
+		"earliest_hm": _hhmm_l(earliest) if earliest > 0 else "",
+		"latest_hm": _hhmm_l(latest) if latest > 0 else "",
+		"moods": moods,
+	}
+	# 道路 / 小径：让分享页的 3D 城看起来真的像一座城
+	var paints: Array = []
+	for key in city.decors:
+		var pid := str(city.decors[key])
+		if Decor.is_paint(pid):
+			var tp := "road" if pid == "path_road" else ("walk" if pid == "path_walk" else "dirt")
+			paints.append([int((key as Vector2i).x), int((key as Vector2i).y), tp])
+			if paints.size() >= 1200:
+				break
+	# 湖面格子
+	var water: Array = []
+	for gx in range(-GridCity.HALF_W, GridCity.HALF_W + 1):
+		for gz in range(-GridCity.HALF_H, GridCity.HALF_H + 1):
+			if city.in_lake(Vector2i(gx, gz)):
+				water.append([gx, gz])
+				if water.size() >= 900:
+					break
+		if water.size() >= 900:
+			break
 	var city_nm := "私人港湾"
 	if ACCOUNT.mode == "shared" and not ACCOUNT.shared_name.strip_edges().is_empty():
 		city_nm = ACCOUNT.shared_name.strip_edges()
-	return {"name": ACCOUNT.current, "city": city_nm, "year": _year_year, "notes": arr}
+	return {"name": ACCOUNT.current, "city": city_nm, "year": _year_year,
+		"notes": arr, "stats": stats, "paints": paints, "water": water}
 
 
 func _yearly_rerender_bottom() -> void:
@@ -14183,6 +14855,8 @@ func _show_weekly_range(r: Array) -> void:
 	_report_mode = "week"
 	_weekly_pages = _weekly_build_pages(from, to)
 	_weekly_title.text = "这周的小报告"
+	if _weekly_ok_btn != null and is_instance_valid(_weekly_ok_btn):
+		_weekly_ok_btn.text = "嗯，下周见"
 	_weekly_sub.visible = true
 	_weekly_sub.text = "%s – %s" % [_date_short(from), _date_short(to - 1)]
 	_weekly_render_cards()
@@ -14305,10 +14979,44 @@ func _weekly_render_card(p: Dictionary) -> void:
 			_weekly_add_text("这一周港湾很安静，没有新的心事落下来。安静也是一种过法，不用解释。",
 				16, INK_SOFT)
 		"overview":
-			_weekly_add_text("共 %d 篇" % int(p["total"]), 34, INK)
-			_weekly_add_text("用到 %d 种颜色" % int(p["colors"]), 18, INK)
+			# v21：左边「共 N 篇 / 颜色 / 日期」，右边周一…周日的小周历（有笔记的那天打 ✓）
+			var orow := HBoxContainer.new()
+			orow.add_theme_constant_override("separation", 8)
+			_weekly_card_box.add_child(orow)
+			var oleft := VBoxContainer.new()
+			oleft.add_theme_constant_override("separation", 4)
+			oleft.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			orow.add_child(oleft)
+			_weekly_add_text("共 %d 篇" % int(p["total"]), 32, INK, oleft)
+			_weekly_add_text("用到 %d 种颜色" % int(p["colors"]), 18, INK, oleft)
 			_weekly_add_text("%s – %s" % [_date_short(int(p["from"])),
-				_date_short(int(p["to"]) - 1)], 13, INK_SOFT)
+				_date_short(int(p["to"]) - 1)], 13, INK_SOFT, oleft)
+			var cal := HBoxContainer.new()
+			cal.add_theme_constant_override("separation", 2)
+			cal.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			orow.add_child(cal)
+			var day_names := ["一", "二", "三", "四", "五", "六", "日"]
+			var marks: Variant = p.get("days", [])
+			for i in 7:
+				var colv := VBoxContainer.new()
+				colv.add_theme_constant_override("separation", 1)
+				colv.custom_minimum_size = Vector2(21, 0)
+				var dl := Label.new()
+				dl.text = str(day_names[i])
+				dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				dl.add_theme_font_size_override("font_size", 11)
+				dl.add_theme_color_override("font_color", INK_SOFT)
+				colv.add_child(dl)
+				var hit: bool = typeof(marks) == TYPE_ARRAY and i < (marks as Array).size() \
+					and bool((marks as Array)[i])
+				var mk := Label.new()
+				mk.text = "✓" if hit else "·"
+				mk.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				mk.add_theme_font_size_override("font_size", 16 if hit else 12)
+				mk.add_theme_color_override("font_color",
+					Color(0.30, 0.55, 0.38) if hit else Color(0.74, 0.70, 0.62))
+				colv.add_child(mk)
+				cal.add_child(colv)
 		"mood":
 			var m := int(p["mood"])
 			var col: Color = MoodPalette.get_colors(m)["main"]
@@ -14327,7 +15035,7 @@ func _weekly_render_card(p: Dictionary) -> void:
 			_weekly_add_text("这一周写了 %d 篇" % int(p["count"]), 20, INK)
 			_weekly_add_text("最早 %s　·　最晚 %s" % [_hhmm_l(int(p["first"])),
 				_hhmm_l(int(p["last"]))], 17, INK_SOFT)
-			_weekly_add_text(str(WEEK_WARM.get(m, "这一周辛苦了。")), 16, INK_SOFT)
+			_weekly_add_text(str(WEEK_WARM.get(m, "这一周辛苦了。")), 19, INK_SOFT)
 		"quote":
 			_weekly_add_text("最后，留一句别人写过的话给你。", 15, INK_SOFT)
 			_weekly_add_text(str(p.get("quote", "")), 22, INK)
@@ -14359,7 +15067,7 @@ func _weekly_render_card(p: Dictionary) -> void:
 			_weekly_add_text("这一年写了 %d 篇" % int(p["count"]), 20, INK)
 			_weekly_add_text("最早 %s　·　最晚 %s" % [_hhmm_l(int(p["first"])),
 				_hhmm_l(int(p["last"]))], 17, INK_SOFT)
-			_weekly_add_text(str(WEEK_WARM.get(ym, "这一年辛苦了。")), 16, INK_SOFT)
+			_weekly_add_text(str(WEEK_WARM.get(ym, "这一年辛苦了。")), 19, INK_SOFT)
 		"year_quote":
 			_weekly_add_text("这一年快翻完了，留一句别人写过的话给你。", 15, INK_SOFT)
 			_weekly_add_text(str(p.get("quote", "")), 22, INK)
@@ -14421,16 +15129,21 @@ func _weekly_count_cards() -> Array:
 
 
 ## 周报正文里的一段话（自动折行、自动顶宽），落在"当前这张卡"里
-func _weekly_add_text(text: String, size: int, col: Color) -> void:
+func _weekly_add_text(text: String, size: int, col: Color, parent: Container = null) -> void:
 	if text.is_empty():
 		return
 	var l := Label.new()
 	l.text = text
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.custom_minimum_size = Vector2(_weekly_w - 14, 0)
+	if parent != null:
+		l.custom_minimum_size = Vector2(0, 0)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", col)
-	if _weekly_card_box != null:
+	if parent != null:
+		parent.add_child(l)
+	elif _weekly_card_box != null:
 		_weekly_card_box.add_child(l)
 	else:
 		_weekly_body.add_child(l)
@@ -14465,15 +15178,6 @@ func _build_notes() -> void:
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_END
 	vbox.add_child(row)
-
-	var year_btn := Button.new()
-	year_btn.text = "今年年报"
-	year_btn.custom_minimum_size = Vector2(110, 44)
-	year_btn.focus_mode = Control.FOCUS_NONE
-	year_btn.pressed.connect(func():
-		_notes_panel.visible = false
-		_show_yearly(0))
-	row.add_child(year_btn)
 
 	var close := Button.new()
 	close.text = "收起"
@@ -14887,13 +15591,9 @@ func _build_modal() -> void:
 	_modal_thumb.visible = false
 	img_row.add_child(_modal_thumb)
 
+	# v21：按钮旁边那行小字不要了（用户：不美观）
 	_modal_img_lbl = Label.new()
-	_modal_img_lbl.text = "也可以配一张图，放大看的时会一起显示"
-	_modal_img_lbl.add_theme_color_override("font_color", INK_SOFT)
-	_modal_img_lbl.add_theme_font_size_override("font_size", 12)
-	_modal_img_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_modal_img_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_modal_img_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_modal_img_lbl.visible = false
 	img_row.add_child(_modal_img_lbl)
 
 	# 心情行：自动判定的结果 + 可手动改（C 方案）
@@ -15205,12 +15905,16 @@ func _android_pick(target: String, camera: bool = false) -> bool:
 	var cls = _android_picker_class()
 	if cls == null:
 		return false
-	var started: bool = false
+	# JavaClassWrapper 调静态方法可能返回 null（不同 Godot 版本 / 机型上见过）——
+	# 不再信返回值，改成看原生侧 state()：只有真的进了 WAITING(1) 才算发起成功。
 	if camera:
-		started = bool(cls.takePhoto())
+		cls.takePhoto()
 	else:
-		started = bool(cls.pickImage())
-	if not started:
+		cls.pickImage()
+	var sv: Variant = cls.state()
+	var st0: int = int(sv) if sv != null else 0
+	if st0 != 1:
+		print("ANDROIDPICK start failed state=%s camera=%s" % [str(sv), str(camera)])
 		return false
 	_android_pick_wait(target, cls)
 	return true
@@ -15224,10 +15928,12 @@ func _android_pick_wait(target: String, cls) -> void:
 		if not is_inside_tree():
 			_android_pick_busy = false
 			return
-		var st := int(cls.state())
+		var sv: Variant = cls.state()
+		var st: int = int(sv) if sv != null else 3
 		if st == 1:
 			continue
 		var path := str(cls.path())
+		print("ANDROIDPICK done state=%d path=%s" % [st, path])
 		cls.reset()
 		_android_pick_busy = false
 		if st == 2 and not path.is_empty():
@@ -15258,29 +15964,33 @@ func _note_request_media_permission() -> void:
 
 
 func _note_take_photo() -> void:
-	_note_request_media_permission()
 	if OS.get_name() == "Android":
 		# 系统相机：拍完由 HarborPicker 直接拿到原图文件（不会再丢进相册找不着）
 		if _android_pick("note", true):
 			return
-		_toast("这台设备没有可用的相机应用，去相册挑一张吧")
+		_toast("没打开相机，试试从相册挑一张")
 		_note_open_album()
 		return
 	_note_open_album()
 
 
 func _note_open_album() -> void:
-	_note_request_media_permission()
 	# 安卓：系统照片选择器（不需要存储权限，也不会跳进深色文件树）
-	if _android_pick("note", false):
-		return
+	if OS.get_name() == "Android":
+		if _android_pick("note", false):
+			return
+		_toast("这台手机没打开相册选择器，换「拍照」或再试一次")
+		_note_request_media_permission()
+	# 桌面 / 浏览器 / 兜底：用引擎自己的文件对话框（不用系统原生对话框 ——
+	# Windows 上原生 FileDialog 在导出包里打不开资源管理器，用户反馈点了没反应）
 	var fd := FileDialog.new()
 	fd.title = "从相册挑一张图"
 	fd.access = FileDialog.ACCESS_FILESYSTEM
 	fd.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	fd.use_native_dialog = true
+	fd.use_native_dialog = false
 	fd.add_filter("*.png,*.jpg,*.jpeg,*.webp,*.bmp", "图片")
-	fd.size = Vector2i(700, 480)
+	fd.current_dir = OS.get_system_dir(OS.SYSTEM_DIR_PICTURES)
+	fd.size = Vector2i(760, 520)
 	fd.file_selected.connect(func(path: String): _attach_note_image(path))
 	add_child(fd)
 	fd.popup_centered()
@@ -15990,21 +16700,6 @@ func _build_nb_note_page() -> void:
 	close.size = Vector2(30, 30)
 	close.pressed.connect(_close_nb_note_page)
 	page.add_child(close)
-
-	# v20：年报入口（书页右上角 × 左边那枚小字）
-	var ybtn := Button.new()
-	ybtn.text = "年报 ›"
-	ybtn.tooltip_text = "这一年写下了多少心事、最早最晚几点写、各种心情的颜色，最后还有这座城的 3D 图"
-	ybtn.flat = true
-	ybtn.focus_mode = Control.FOCUS_NONE
-	ybtn.add_theme_font_size_override("font_size", 13)
-	ybtn.add_theme_color_override("font_color", SAGE_LO)
-	ybtn.position = Vector2(page_w - 106.0, 58.0)
-	ybtn.size = Vector2(66, 30)
-	ybtn.pressed.connect(func():
-		_close_nb_note_page()
-		_show_yearly(0))
-	page.add_child(ybtn)
 
 	# v20：搜索框 —— 书里这些心事里按文字 / 作者 / 心情搜（搜的时候跨所有纸）
 	var sb_search := StyleBoxFlat.new()
@@ -17300,134 +17995,101 @@ func _build_adjust() -> void:
 			_close_adjust())
 	_adjust.add_child(dim)
 
-	# 底部一条：用户给的那张方格纸当底（和书本页同一张纸），六个键排成一行。
-	# 只有一条 —— 上一版 3×3 方向盘 + 两行旋转键，占了小半屏还很难看。
-	var card := Panel.new()
-	card.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	card.offset_left = 10
-	card.offset_right = -10
-	card.offset_top = -ABS_H
-	card.offset_bottom = 0
-	card.clip_contents = true
-	card.mouse_filter = Control.MOUSE_FILTER_STOP
-	card.add_theme_stylebox_override("panel", _paper_sb(NB_STRIP_GRID, 2, 12, 12, 10, 10))
-	_adjust.add_child(card)
-	_adjust_card = card
-
-	# 纸的方格纹理（素材原图平铺，格子保持正方）
-	var grid := TextureRect.new()
-	grid.texture = NB_STRIP_GRID
-	grid.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	grid.stretch_mode = TextureRect.STRETCH_TILE
-	grid.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	grid.modulate = Color(1, 1, 1, 0.55)
-	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	card.add_child(grid)
-
-	var v := VBoxContainer.new()
-	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	v.offset_left = 10
-	v.offset_right = -10
-	v.offset_top = 6
-	v.offset_bottom = -6
-	v.add_theme_constant_override("separation", 6)
-	card.add_child(v)
-
-	# 一行标题：左边说干什么，右边收起
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 8)
-	v.add_child(head)
-	var title := Label.new()
-	title.text = "挪一挪这栋房子"
-	title.add_theme_font_size_override("font_size", 16)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(title)
-	var close := Button.new()
-	close.text = "收起"
-	close.custom_minimum_size = Vector2(64, 30)
-	close.add_theme_font_size_override("font_size", 13)
-	_ghost_btn(close)
-	close.pressed.connect(_close_adjust)
-	head.add_child(close)
-
-	# 六个键一行：← ↑ ↓ → ↺ ↻
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 7)
-	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	v.add_child(row)
-	var keys := [
-		{"t": "←", "tip": "往左挪一格", "d": Vector2i(-1, 0)},
-		{"t": "↑", "tip": "往后挪一格（远）", "d": Vector2i(0, -1)},
-		{"t": "↓", "tip": "往前挪一格（近）", "d": Vector2i(0, 1)},
-		{"t": "→", "tip": "往右挪一格", "d": Vector2i(1, 0)},
-	]
-	for k in keys:
+	# v21：调整房屋改成"以房子为中心"的五颗大箭头（底部那页蓝色纸条整页删掉）：
+	#   · 四周四颗方向箭头：点哪边，房子就朝哪边挪一格；那一格／那个方向
+	#     被建筑挡住或到纸边时 → 箭头变灰、禁用点不动；
+	#   · 屋顶一颗旋转箭头：点一下把门转到下一面（大建筑 / 学校转不了 → 变灰）；
+	#   · 箭头全部是 2D 浮层、每帧按相机把房子位置投到屏幕上摆过去，
+	#     永远画在场景上面，旁边的楼盖不住它们。
+	for i in GridCity.FACES.size():
 		var b := Button.new()
-		b.text = str(k["t"])
-		b.tooltip_text = str(k["tip"])
+		b.name = "AdjMove%d" % i
 		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(0, 46)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.add_theme_font_size_override("font_size", 24)
-		b.add_theme_color_override("font_color", Color(0.30, 0.34, 0.40))
-		b.add_theme_color_override("font_hover_color", Color(0.18, 0.22, 0.30))
-		_blue_note_btn(b)
-		var d: Vector2i = k["d"]
-		b.pressed.connect(func(): _adjust_move(d))
-		row.add_child(b)
+		b.custom_minimum_size = Vector2(ADJ_ARROW_SIZE, ADJ_ARROW_SIZE)
+		b.size = Vector2(ADJ_ARROW_SIZE, ADJ_ARROW_SIZE)
+		b.add_theme_font_size_override("font_size", 30)
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		b.pressed.connect(_adj_move_pressed.bind(i))
+		_adj_arrow_style(b, false)
+		b.visible = false
+		_adjust.add_child(b)
+		_adj_move_btns.append(b)
+	var rb := Button.new()
+	rb.name = "AdjRotate"
+	rb.text = "↻"
+	rb.focus_mode = Control.FOCUS_NONE
+	rb.custom_minimum_size = Vector2(ADJ_ARROW_SIZE, ADJ_ARROW_SIZE)
+	rb.size = Vector2(ADJ_ARROW_SIZE, ADJ_ARROW_SIZE)
+	rb.add_theme_font_size_override("font_size", 28)
+	rb.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	rb.pressed.connect(_adj_rotate_pressed)
+	_adj_arrow_style(rb, true)
+	rb.visible = false
+	_adjust.add_child(rb)
+	_adj_arrow = rb
 
-	# ---- 门朝哪边：从"写心事"那一页搬过来的（用户要求）----
-	# 落成一栋房子之后直接进这里：先挪到想要的位置，再把门拨到想要的那一面。
-	var face_row := HBoxContainer.new()
-	face_row.add_theme_constant_override("separation", 6)
-	v.add_child(face_row)
 
-	var fl := Label.new()
-	fl.text = "门朝："
-	fl.add_theme_color_override("font_color", INK_SOFT)
-	fl.add_theme_font_size_override("font_size", 13)
-	fl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	face_row.add_child(fl)
+## v21：方向箭头 / 旋转箭头的统一外观 —— 大号纸片圆按钮 + 彩色粗边 + 投影，够醒目
+func _adj_arrow_style(b: Button, rotate_btn: bool) -> void:
+	var accent: Color = Color(0.30, 0.56, 0.40) if rotate_btn else Color(0.86, 0.52, 0.24)
+	b.add_theme_stylebox_override("normal", _adj_arrow_sb(accent, true))
+	b.add_theme_stylebox_override("hover", _adj_arrow_sb(accent.lightened(0.10), true))
+	b.add_theme_stylebox_override("pressed", _adj_arrow_sb(accent.darkened(0.10), true))
+	b.add_theme_stylebox_override("focus", _adj_arrow_sb(accent, true))
+	b.add_theme_stylebox_override("disabled", _adj_arrow_sb(Color(0.56, 0.55, 0.52), false))
+	b.add_theme_color_override("font_color", accent.darkened(0.30))
+	b.add_theme_color_override("font_hover_color", accent.darkened(0.46))
+	b.add_theme_color_override("font_pressed_color", accent.darkened(0.46))
+	b.add_theme_color_override("font_focus_color", accent.darkened(0.30))
+	b.add_theme_color_override("font_disabled_color", Color(0.46, 0.45, 0.42))
 
-	# 顺序按"在纸面上看过去"排：↙ ↖ ↗ ↘
-	var arrows := ["↙", "↖", "↗", "↘"]
-	for i in 4:
-		var fb := Button.new()
-		fb.text = str(arrows[i])
-		fb.focus_mode = Control.FOCUS_NONE
-		fb.custom_minimum_size = Vector2(46, 34)
-		fb.add_theme_font_size_override("font_size", 18)
-		fb.tooltip_text = ["朝镜头这一面", "朝左上", "朝里侧", "朝右下"][i]
-		_blue_note_btn(fb, 3.0)
-		fb.pressed.connect(_adjust_face.bind(i))
-		face_row.add_child(fb)
-		_adj_face_btns.append(fb)
 
-	_adj_face_lbl = Label.new()
-	_adj_face_lbl.text = ""
-	_adj_face_lbl.add_theme_color_override("font_color", INK_SOFT)
-	_adj_face_lbl.add_theme_font_size_override("font_size", 11)
-	_adj_face_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_adj_face_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_adj_face_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_adj_face_lbl.clip_text = true
-	face_row.add_child(_adj_face_lbl)
+func _adj_arrow_sb(accent: Color, enabled: bool) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(1.0, 0.985, 0.95, 0.98) if enabled else Color(0.87, 0.86, 0.83, 0.97)
+	sb.border_color = accent if enabled else Color(0.55, 0.54, 0.51)
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(int(ADJ_ARROW_SIZE * 0.5))
+	sb.shadow_color = Color(0.14, 0.10, 0.06, 0.40 if enabled else 0.16)
+	sb.shadow_size = 8 if enabled else 4
+	sb.shadow_offset = Vector2(0, 3)
+	return sb
 
-	# ---- 指哪一栋的箭头 ----
-	# 用户："房屋调整位置的时候，应该有一种指示调整对象的方式，
-	# 比如在该房屋上有一个垂直指向该房屋的箭头。"
-	# 它是纸面上的一个符号（不是三维模型），所以每帧按相机把房子的位置
-	# 投到屏幕上，箭头尖永远落在那栋楼的屋顶上，还带一点点上下浮动。
-	_adj_arrow = Label.new()
-	_adj_arrow.text = "▼"
-	_adj_arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_adj_arrow.add_theme_font_size_override("font_size", 30)
-	_adj_arrow.add_theme_color_override("font_color", Color(0.90, 0.58, 0.24))
-	_adj_arrow.add_theme_color_override("font_outline_color", Color(1.0, 0.99, 0.96))
-	_adj_arrow.add_theme_constant_override("outline_size", 6)
-	_adj_arrow.visible = false
-	_adj_arrow.z_index = 1
-	_adjust.add_child(_adj_arrow)
+
+func _adj_move_pressed(i: int) -> void:
+	if i < 0 or i >= GridCity.FACES.size():
+		return
+	_adjust_move(GridCity.FACES[i])
+
+
+## 屋顶那颗旋转箭头：把门转到下一面（大建筑 / 公共建筑转不了，按钮本来就是灰的）
+func _adj_rotate_pressed() -> void:
+	var g := _adjust_grid
+	if g == NO_GRID or not city.is_built(g):
+		return
+	if _is_big_building(g):
+		_adjust_say(_big_block_reason(g))
+		return
+	var cur: Vector2i = city.facing_at(g)
+	var idx: int = GridCity.FACES.find(cur)
+	var nxt: int = (idx + 1) % GridCity.FACES.size() if idx >= 0 else 0
+	_adjust_face(nxt)
+
+
+## 屏幕方向 → 箭头字形（8 个方向里挑最接近的）
+func _adj_arrow_glyph(dir: Vector2) -> String:
+	var glyphs := ["→", "↘", "↓", "↙", "←", "↖", "↑", "↗"]
+	var k: int = int(round(atan2(dir.y, dir.x) / (PI * 0.25)))
+	k = ((k % 8) + 8) % 8
+	return glyphs[k]
+
+
+func _hide_adjust_arrows() -> void:
+	for b in _adj_move_btns:
+		if b != null and is_instance_valid(b):
+			b.visible = false
+	if _adj_arrow != null and is_instance_valid(_adj_arrow):
+		_adj_arrow.visible = false
 
 
 ## 选项统一的样子：用户给的那张蓝便签当底，字压在上面（和顶栏那两块同一张纸）。
@@ -17487,8 +18149,7 @@ func _open_adjust(g: Vector2i) -> void:
 
 func _close_adjust() -> void:
 	_adjust.visible = false
-	if _adj_arrow != null:
-		_adj_arrow.visible = false
+	_hide_adjust_arrows()
 	# 滑到一半就收起：先落定，再把"挪过但还没重建"的那一笔一次做完
 	if _adj_tw != null and _adj_tw.is_valid():
 		_adj_tw.kill()
@@ -17535,7 +18196,10 @@ func _close_adjust() -> void:
 
 
 var _adjust_grid_reopen := NO_GRID
-var _adj_arrow: Label
+## v21：调整房屋的五颗大箭头 —— 四颗移动（按 GridCity.FACES 顺序）+ 一颗屋顶旋转
+const ADJ_ARROW_SIZE := 56.0
+var _adj_arrow: Button
+var _adj_move_btns: Array = []
 var _adj_turn_l: Button
 var _adj_turn_r: Button
 ## 调整页里那四个"门朝哪边"的箭头（用户：落成之后在这儿调门）
@@ -17579,31 +18243,30 @@ func _big_block_reason(g: Vector2i) -> String:
 ## 大建筑 → 四个"门朝"箭头变暗灰、彻底点不动；正常房子 → 还原蓝便签，
 ## 当前那一面压一层绿（一眼看出门现在朝哪边）。
 func _refresh_adjust_keys() -> void:
-	var big := _is_big_building(_adjust_grid)
-	var big_msg := _big_block_reason(_adjust_grid)
-	var cur := Vector2i.ZERO
-	if _adjust_grid != NO_GRID and city.is_built(_adjust_grid):
-		cur = city.facing_at(_adjust_grid)
-	for i in _adj_face_btns.size():
-		var b: Button = _adj_face_btns[i]
+	var g: Vector2i = _adjust_grid
+	var valid: bool = g != NO_GRID and city.is_built(g)
+	for i in _adj_move_btns.size():
+		var b: Button = _adj_move_btns[i]
 		if b == null or not is_instance_valid(b):
 			continue
-		var on: bool = GridCity.FACES[i] == cur
-		b.disabled = big
-		b.modulate = Color(1, 1, 1, 1)
-		if big:
-			b.modulate = Color(1, 1, 1, 0.45)
-			b.add_theme_stylebox_override("normal", _note_face_sb(Color(0.66, 0.66, 0.68)))
+		var d: Vector2i = GridCity.FACES[i]
+		var can: bool = valid and city.in_bounds(g + d) and _can_move_house_to(g, g + d)
+		b.disabled = not can
+		b.modulate = Color(1, 1, 1, 1.0 if can else 0.94)
+		if can:
+			b.tooltip_text = "往这边挪一格"
+		elif valid and not city.in_bounds(g + d):
+			b.tooltip_text = "到纸边了 —— 这个方向挪不动"
+		elif valid and city.civic_l.has(g):
+			b.tooltip_text = "前面放不下三格 —— 这栋楼挪不过去"
 		else:
-			b.add_theme_stylebox_override("normal",
-				_note_face_sb(Color(0.80, 0.92, 0.76) if on else Color(1, 1, 1, 1)))
-		b.add_theme_color_override("font_color",
-			INK if (on and not big) else (Color(0.44, 0.44, 0.46) if big else INK_SOFT))
-		b.tooltip_text = big_msg if big else \
-			["朝镜头这一面", "朝左上", "朝里侧", "朝右下"][i]
-	if _adj_face_lbl != null:
-		_adj_face_lbl.text = "（%s）" % big_msg if big \
-			else "（视角转着看时，认的是纸面上那一面）"
+			b.tooltip_text = "这个方向被建筑挡住了 —— 挪不过去"
+	if _adj_arrow != null and is_instance_valid(_adj_arrow):
+		var big: bool = valid and _is_big_building(g)
+		_adj_arrow.disabled = not valid or big
+		_adj_arrow.modulate = Color(1, 1, 1, 1.0 if (valid and not big) else 0.94)
+		_adj_arrow.tooltip_text = _big_block_reason(g) if big \
+			else "转一转这栋房子（门换一面）"
 
 
 ## 「门朝」那四颗：同一张蓝便签，tint 决定选中 / 禁用
@@ -17654,11 +18317,9 @@ func _adjust_face(i: int) -> void:
 
 ## 每帧：把箭头尖钉在正在调整的那栋楼的屋顶上
 func _adjust_arrow_tick() -> void:
-	if _adj_arrow == null or not is_instance_valid(_adj_arrow):
-		return
 	if _adjust == null or not _adjust.visible or _adjust_grid == NO_GRID \
 			or not city.is_built(_adjust_grid):
-		_adj_arrow.visible = false
+		_hide_adjust_arrows()
 		return
 	var g: Vector2i = _adjust_grid
 	var wp: Vector3 = city.world_pos(g)
@@ -17672,16 +18333,50 @@ func _adjust_arrow_tick() -> void:
 	var roof: float = 1.15 + 0.62 * float(maxi(city.layers_at(g), 1))
 	if city.civic_l.has(g):
 		roof = 2.10
-	wp += Vector3(0.0, roof, 0.0)
-	if _camera.is_position_behind(wp):
-		_adj_arrow.visible = false
+	var top_w: Vector3 = wp + Vector3(0.0, roof, 0.0)
+	var mid_w: Vector3 = wp + Vector3(0.0, roof * 0.45, 0.0)
+	if _camera.is_position_behind(top_w) or _camera.is_position_behind(mid_w):
+		_hide_adjust_arrows()
 		return
 	var s: float = maxf(_ui_scale, 0.0001)
-	var sp: Vector2 = _camera.unproject_position(wp) / s
-	# 上下浮动 3 像素：纸面上"有个东西在指这儿"比一根静止的箭头更好认
-	var bob: float = sin(float(Time.get_ticks_msec()) * 0.0045) * 3.0
-	_adj_arrow.visible = true
-	_adj_arrow.position = Vector2(sp.x - 15.0, sp.y - 34.0 + bob)
+	var top_sp: Vector2 = _camera.unproject_position(top_w) / s
+	var mid_sp: Vector2 = _camera.unproject_position(mid_w) / s
+	var vp: Vector2 = _ui.size
+	var half: float = ADJ_ARROW_SIZE * 0.5
+	# 上下浮动 2.5 像素：纸面上"有个东西在指这儿"比一根静止的箭头更好认
+	var bob: float = sin(float(Time.get_ticks_msec()) * 0.0045) * 2.5
+	var max_x: float = maxf(6.0, vp.x - ADJ_ARROW_SIZE - 6.0)
+	var max_y: float = maxf(6.0, vp.y - ADJ_ARROW_SIZE - 6.0)
+	# 屋顶那颗旋转箭头：钉在楼顶上方（取代以前那个竖直向下的 ▼）
+	if _adj_arrow != null and is_instance_valid(_adj_arrow):
+		_adj_arrow.visible = true
+		_adj_arrow.position = Vector2(
+			clampf(top_sp.x - half, 6.0, max_x),
+			clampf(top_sp.y - ADJ_ARROW_SIZE - 12.0 + bob, 6.0, max_y))
+	# 四周四颗方向箭头：每颗摆在"房子往那一格走"的屏幕方向上（离房子 74 像素），
+	# 箭头字形朝着房子会移动过去的方向 —— 点一下它就真的朝那边挪一格。
+	var cell: float = GridCity.CELL
+	var dist: float = 74.0
+	for i in _adj_move_btns.size():
+		var b: Button = _adj_move_btns[i]
+		if b == null or not is_instance_valid(b):
+			continue
+		var d: Vector2i = GridCity.FACES[i]
+		var nb_w: Vector3 = mid_w + Vector3(float(d.x) * cell, 0.0, float(d.y) * cell)
+		if _camera.is_position_behind(nb_w):
+			b.visible = false
+			continue
+		var nb_sp: Vector2 = _camera.unproject_position(nb_w) / s
+		var dir: Vector2 = nb_sp - mid_sp
+		if dir.length() < 0.5:
+			dir = Vector2(float(d.x), float(d.y))
+		dir = dir.normalized()
+		var p: Vector2 = mid_sp + dir * dist
+		b.position = Vector2(
+			clampf(p.x - half, 6.0, max_x),
+			clampf(p.y - half, 6.0, max_y))
+		b.text = _adj_arrow_glyph(dir)
+		b.visible = true
 
 
 ## 这一步能不能把 from 那栋搬到 to：三格公共建筑要整块（主楼两格 + 车位）都放得下
@@ -17981,7 +18676,7 @@ func _build_detail() -> void:
 	_detail_at_row.visible = false
 	_detail_social.add_child(_detail_at_row)
 	_detail_comments_box = VBoxContainer.new()
-	_detail_comments_box.add_theme_constant_override("separation", 5)
+	_detail_comments_box.add_theme_constant_override("separation", 8)
 	_detail_social.add_child(_detail_comments_box)
 	var comment_row := HBoxContainer.new()
 	comment_row.add_theme_constant_override("separation", 8)
@@ -17989,15 +18684,15 @@ func _build_detail() -> void:
 	_detail_comment_edit = LineEdit.new()
 	_detail_comment_edit.placeholder_text = "说点什么…（可用上面的 ＠ 提醒朋友，最多 300 字）"
 	_detail_comment_edit.max_length = 300
-	_detail_comment_edit.custom_minimum_size = Vector2(0, 38)
+	_detail_comment_edit.custom_minimum_size = Vector2(0, 42)
 	_detail_comment_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_detail_comment_edit.add_theme_font_size_override("font_size", 14)
+	_detail_comment_edit.add_theme_font_size_override("font_size", 16)
 	_detail_comment_edit.text_submitted.connect(func(_t: String): _send_detail_comment())
 	comment_row.add_child(_detail_comment_edit)
 	_detail_comment_send = Button.new()
 	_detail_comment_send.text = "留言"
-	_detail_comment_send.custom_minimum_size = Vector2(74, 38)
-	_detail_comment_send.add_theme_font_size_override("font_size", 14)
+	_detail_comment_send.custom_minimum_size = Vector2(80, 42)
+	_detail_comment_send.add_theme_font_size_override("font_size", 15)
 	_blue_note_btn(_detail_comment_send)
 	_detail_comment_send.pressed.connect(_send_detail_comment)
 	comment_row.add_child(_detail_comment_send)
@@ -18616,21 +19311,24 @@ func _refresh_detail() -> void:
 			else:
 				_detail_play_note.text = "今天赢满了 · 明天再来"
 
-	# 「在这栋上面加一层」：学校只有一栋、只有一层，按钮直接灰掉；
-	# 别人的房子也不许加层（服务器会按作者拒收）
+	# 「在这栋上面加一层」：学校 / 公共建筑只有一层，按钮灰掉；
+	# v21：共建港湾里别人家的**住宅**也能帮忙加一层（同色、服务器放行）
 	if _detail_add_floor != null:
-		var no_more: bool = kind == "school"
-		var floor_locked: bool = not mine_house
+		var no_more: bool = kind == "school" or BuildingCatalog.is_civic_l(kind) \
+			or city.is_annex(g)
+		var floor_locked: bool = (not mine_house) and not BuildingCatalog.is_home(kind)
 		_detail_add_floor.disabled = no_more or floor_locked
 		if floor_locked:
 			_detail_add_floor.text = "🔒 在上面加一层"
-			_detail_add_floor.tooltip_text = "这是 %s 的房子 —— 只能看，不能加层" % other_by
+			_detail_add_floor.tooltip_text = "这是 %s 的房子 —— 这座楼不能加层" % other_by
 		elif no_more:
-			_detail_add_floor.text = "学校只有一层"
-			_detail_add_floor.tooltip_text = "学校只能有一栋、只有一层"
+			_detail_add_floor.text = "学校只有一层" if kind == "school" else "这栋只有一层"
+			_detail_add_floor.tooltip_text = "学校只能有一栋、只有一层" if kind == "school" \
+				else "公共建筑只有一层，不能再往上加"
 		else:
 			_detail_add_floor.text = "在上面加一层"
-			_detail_add_floor.tooltip_text = ""
+			_detail_add_floor.tooltip_text = \
+				("帮 %s 的房子往上加一层" % other_by) if not mine_house else ""
 		_detail_add_floor.add_theme_stylebox_override("disabled",
 			_flat(Color(0.90, 0.89, 0.86), 12, 1, Color(0.83, 0.80, 0.74)))
 		_detail_add_floor.add_theme_color_override("font_disabled_color",
@@ -22497,7 +23195,7 @@ func _start_login_page(parent: VBoxContainer) -> Control:
 	# 登录页最底下的一行小字（用户 12-22）：作者邮箱
 	var foot := Label.new()
 	foot.name = "LoginFooter"
-	foot.text = "© 追花开　·　联系邮箱：13713608055@163.com"
+	foot.text = "© 张翰堃（追花开）　·　联系邮箱：13713608055@163.com"
 	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	foot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	foot.custom_minimum_size = Vector2(_start_col_w(500), 0)
@@ -24643,7 +25341,7 @@ func _refresh_detail_social() -> void:
 		if arr.is_empty():
 			var none := Label.new()
 			none.text = "还没有留言" if connected else "连上服务器后可留言"
-			none.add_theme_font_size_override("font_size", 12)
+			none.add_theme_font_size_override("font_size", 14)
 			none.add_theme_color_override("font_color", Color(0.62, 0.57, 0.48))
 			_detail_comments_box.add_child(none)
 		else:
@@ -24657,10 +25355,11 @@ func _refresh_detail_social() -> void:
 				lb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 				lb.custom_minimum_size = Vector2(0, 0)
 				lb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				lb.add_theme_font_size_override("font_size", 13)
+				# v21：留言字放大、颜色加深，更显眼
+				lb.add_theme_font_size_override("font_size", 16)
 				lb.add_theme_color_override("font_color",
-					Color(0.20, 0.28, 0.38) if by == ACCOUNT.current \
-					else Color(0.30, 0.25, 0.18))
+					Color(0.14, 0.24, 0.38) if by == ACCOUNT.current \
+					else Color(0.22, 0.18, 0.12))
 				_detail_comments_box.add_child(lb)
 
 
@@ -25203,7 +25902,7 @@ func _show_festival_card(_mark: bool = false) -> void:
 	bless.add_theme_color_override("font_color", INK)
 	v.add_child(bless)
 	var foot := Label.new()
-	foot.text = "记忆港湾 · 追花开"
+	foot.text = "记忆港湾 · 张翰堃（追花开）"
 	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	foot.add_theme_font_size_override("font_size", 10)
 	foot.add_theme_color_override("font_color", Color(0.60, 0.52, 0.42))
@@ -25455,7 +26154,7 @@ func _news_masthead(v: VBoxContainer, right_txt: String = "号外") -> void:
 	top.add_theme_constant_override("separation", 6)
 	v.add_child(top)
 	var l := Label.new()
-	l.text = "创刊 · 追花开"
+	l.text = "创刊 · 张翰堃（追花开）"
 	l.add_theme_font_size_override("font_size", 9)
 	l.add_theme_color_override("font_color", NEWS_INK_SOFT)
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -25638,7 +26337,7 @@ func _show_weekly_panel(info: Dictionary) -> void:
 	cls_b.pressed.connect(_weekly_close)
 	row.add_child(cls_b)
 	var sign_l := Label.new()
-	sign_l.text = "匿名：追花开 · 记忆港湾"
+	sign_l.text = "匿名：张翰堃（追花开） · 记忆港湾"
 	sign_l.add_theme_font_size_override("font_size", 9)
 	sign_l.add_theme_color_override("font_color", Color(0.44, 0.38, 0.30))
 	sign_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -26570,6 +27269,20 @@ func _merge_remote_note(note: Dictionary) -> bool:
 		_sync_dropped += 1
 		return false
 	if city.is_built(g):
+		# v21：共建港湾里别人可以在你家的住宅上加一层 —— 同色、住宅（kind=home）
+		# 就收成新的一层；不同色 / 公共建筑 / 学校仍然算冲突（不改本地那栋）。
+		var ex_kind := city.kind_at(g)
+		var ex_mood := city.mood_at(g)
+		var rkind := str(mapped.get("kind", "home"))
+		var home_add: bool = (rkind == "" or rkind == "home") \
+			and (ex_kind == "" or ex_kind == "home") and mood == ex_mood
+		if home_add:
+			_notes.append(mapped)
+			city.add_note(g, mapped, mood,
+				DeterministicRNG.hash_text(str(mapped.get("text", ""))), "home")
+			if str(mapped.get("by", "")) != ACCOUNT.current:
+				_claim_cell(g, page, str(mapped.get("by", "")))
+			return true
 		_sync_conflicts.append({"gx": g.x, "gz": g.y, "by": str(note.get("by", ""))})
 		return false
 	_notes.append(mapped)
@@ -27063,10 +27776,6 @@ func _shared_row(rec: Dictionary) -> Control:
 	var owner := str(rec.get("owner", "")).strip_edges()
 	# owner 空 = 老记录不知道谁是发起人：两颗都露出来，点删由服务器判（会给出人话提示）
 	var show_del: bool = owner.is_empty() or owner == ACCOUNT.current
-	var week_b := _mini_link("周报明信片", false)
-	week_b.tooltip_text = "看这座城近 7 天的周报明信片（可收藏）"
-	week_b.pressed.connect(func(): _open_weekly_postcard(code))
-	acts.add_child(week_b)
 	var leave_b := _mini_link("退出港湾", false)
 	leave_b.tooltip_text = "把自己从这座港湾里退出去（别人还在，城还在）"
 	leave_b.pressed.connect(_on_leave_shared.bind(rec))
@@ -29572,9 +30281,10 @@ func _pick_avatar_image() -> void:
 	fd.title = "挑一张图当头像"
 	fd.access = FileDialog.ACCESS_FILESYSTEM
 	fd.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	fd.use_native_dialog = true
+	fd.use_native_dialog = false
 	fd.add_filter("*.png,*.jpg,*.jpeg,*.webp,*.bmp", "图片")
-	fd.size = Vector2i(700, 480)
+	fd.current_dir = OS.get_system_dir(OS.SYSTEM_DIR_PICTURES)
+	fd.size = Vector2i(760, 520)
 	fd.file_selected.connect(_set_avatar_image)
 	add_child(fd)
 	fd.popup_centered()
@@ -30281,6 +30991,24 @@ func _synctest() -> void:
 	if str((city.cells[g1]["notes"] as Array)[0].get("text", "")) != keep_text \
 			or int(city.cells[g1]["layers"]) != keep_layers:
 		bad.append("conflict_overwrote")
+
+	# v21：同色住宅加层 —— 另一位好友可以在这一格上再叠一层（不抢格、不改原楼层）
+	var nfloor := {
+		"text": "乙好友给这栋同色的房子加了一层。",
+		"ts": 350,
+		"mood": int(MoodPalette.Mood.JOY),
+		"gx": g1.x,
+		"gz": g1.y,
+		"kind": "home",
+		"page": _page,
+		"by": "乙好友",
+		"id": "nremote5",
+	}
+	var took_floor: bool = _merge_remote_note(nfloor)
+	if not took_floor or _sync_conflicts.size() != 1 \
+			or int(city.cells[g1]["layers"]) != keep_layers + 1:
+		bad.append("floor_add took=%s conflict=%d layers=%d" % [
+			str(took_floor), _sync_conflicts.size(), int(city.cells[g1]["layers"])])
 
 	# 别的纸上的：本地这座城一格都不动，只记进 _sync_other_pages 报数
 	var g4 := city.nearest_free(Vector2i.ZERO)
@@ -31648,17 +32376,25 @@ func _uitest() -> void:
 		_open_adjust(spot)
 		for i in 3:
 			await get_tree().process_frame
-		if _adj_face_btns.size() != 4:
-			bad.append("facing_btns")
-		else:
-			var last: Button = _adj_face_btns[3]
-			var cr: Rect2 = _adjust_card.get_global_rect()
-			if not cr.encloses(last.get_global_rect()):
-				bad.append("facing_out_of_card")
-			if last.size.y < 24.0:
-				bad.append("facing_too_short")
-		if not _adj_face_lbl.text.contains("纸面"):
-			bad.append("facing_hint")
+		# v21：调整房屋 = 四颗方向箭头 + 一颗屋顶旋转箭头（底部蓝色纸条页已删）
+		if _adj_move_btns.size() != 4:
+			bad.append("move_btns=%d" % _adj_move_btns.size())
+		for i in _adj_move_btns.size():
+			var ab: Button = _adj_move_btns[i]
+			if not ab.visible or ab.text == "":
+				bad.append("move_btn_hidden_%d" % i)
+			elif ab.size.x < 48.0 or ab.size.y < 48.0:
+				bad.append("move_btn_small_%d" % i)
+			elif not _ui_rect(ab).grow(1.0).intersects(Rect2(Vector2.ZERO, _ui.size).grow(2.0)):
+				bad.append("move_btn_off_%d" % i)
+			var dd: Vector2i = GridCity.FACES[i]
+			var should: bool = city.in_bounds(spot + dd) and _can_move_house_to(spot, spot + dd)
+			if ab.disabled == should:
+				bad.append("move_btn_state_%d_disabled=%s" % [i, str(ab.disabled)])
+		if _adj_arrow == null or not is_instance_valid(_adj_arrow) or not _adj_arrow.visible:
+			bad.append("rotate_btn_hidden")
+		elif _adj_arrow.size.x < 48.0:
+			bad.append("rotate_btn_small")
 		# 挪一格：数据要跟着走，而且**当场不重建**（重建延到收起）
 		var before: int = city.count()
 		var step_dir := Vector2i(0, 1)
@@ -31836,8 +32572,8 @@ func _uitest() -> void:
 	_start_panel.visible = false
 	_show_start_page(0)
 
-	print("UITEST w=%.0f facing=%d weather=%.0f/%.0f entries=%d book_rows=%d bubble=%.2fx%.2f text=%.2fx%.2f bad=%s" % [
-		W, _adj_face_btns.size(), _weather_menu.size.x, _weather_btn.size.x, nb,
+	print("UITEST w=%.0f arrows=%d weather=%.0f/%.0f entries=%d book_rows=%d bubble=%.2fx%.2f text=%.2fx%.2f bad=%s" % [
+		W, _adj_move_btns.size(), _weather_menu.size.x, _weather_btn.size.x, nb,
 		rows, brx, bry, btw, bth, str(bad)])
 	get_tree().quit()
 
@@ -33882,7 +34618,8 @@ func _ensure_community_tip() -> void:
 	_community_tip = Control.new()
 	_community_tip.name = "CommunityTip"
 	_community_tip.visible = false
-	_community_tip.z_index = 18
+	# v21：压到弹窗下面（原来是 18，比写心事页 / 详情页 / 书页都高 → 盖住弹出的页面）
+	_community_tip.z_index = 5
 	_community_tip.mouse_filter = Control.MOUSE_FILTER_STOP
 	_community_tip.gui_input.connect(_on_community_tip_input)
 	_ui.add_child(_community_tip)
@@ -33911,6 +34648,49 @@ func _ensure_community_tip() -> void:
 		Vector2(0, 0), Vector2(22, 0), Vector2(11, 13)])
 	_community_tip_tail.color = Color(0.80, 0.55, 0.35)
 	_community_tip.add_child(_community_tip_tail)
+
+
+## v21：此刻有没有别的页面 / 弹窗盖在上面（有的话「今天的小事」的提示和 3D 气泡都让开）
+func _popup_open_now() -> bool:
+	if _modal != null and _modal.visible:
+		return true
+	if _detail != null and _detail.visible:
+		return true
+	if _adjust != null and _adjust.visible:
+		return true
+	if _weekly != null and _weekly.visible:
+		return true
+	if _notes_panel != null and _notes_panel.visible:
+		return true
+	if _postcard_panel != null and _postcard_panel.visible:
+		return true
+	if _shop_panel != null and _shop_panel.visible:
+		return true
+	if _play_panel != null and _play_panel.visible:
+		return true
+	if _ach_panel != null and _ach_panel.visible:
+		return true
+	if _community_panel != null and _community_panel.visible:
+		return true
+	if _codex_panel != null and _codex_panel.visible:
+		return true
+	if _game_overlay != null and _game_overlay.visible:
+		return true
+	if _help != null and _help.visible:
+		return true
+	if _cel_panel != null and _cel_panel.visible:
+		return true
+	if _nb_book_menu != null and is_instance_valid(_nb_book_menu) and _nb_book_menu.visible:
+		return true
+	if _paper_menu != null and is_instance_valid(_paper_menu) and _paper_menu.visible:
+		return true
+	if _weather_menu != null and is_instance_valid(_weather_menu) and _weather_menu.visible:
+		return true
+	if _start_panel != null and _start_panel.visible:
+		return true
+	if _welcome != null and is_instance_valid(_welcome) and _welcome.visible:
+		return true
+	return false
 
 
 func _show_community_tip(text: String, secs: float = 8.0) -> void:
@@ -33958,12 +34738,21 @@ func _position_community_tip() -> void:
 
 
 func _tick_community_tip(delta: float) -> void:
-	if _community_tip != null and is_instance_valid(_community_tip) and _community_tip.visible:
-		_community_tip_t -= delta
-		if _community_tip_t <= 0.0:
+	# v21：有页面 / 弹窗摊开时，「今天的小事」的提示和场景里的大气泡都藏起来，
+	# 不再压住写心事页、详情页、周报这些弹出的页面
+	var popup := _popup_open_now()
+	if _daily_bubble != null and is_instance_valid(_daily_bubble):
+		_daily_bubble.set("visible", not popup)
+	if popup:
+		if _community_tip != null and is_instance_valid(_community_tip) and _community_tip.visible:
 			_hide_community_tip()
-		else:
-			_position_community_tip()
+	else:
+		if _community_tip != null and is_instance_valid(_community_tip) and _community_tip.visible:
+			_community_tip_t -= delta
+			if _community_tip_t <= 0.0:
+				_hide_community_tip()
+			else:
+				_position_community_tip()
 	if _community_dot != null and is_instance_valid(_community_dot) and _community_dot.visible:
 		var secs := float(Time.get_ticks_msec()) * 0.001
 		_community_dot.pivot_offset = _community_dot.size * 0.5
@@ -35200,41 +35989,59 @@ func _lifetest() -> void:
 	if HarborLife.time_name(1) != "黄昏" or HarborLife.time_name(2) != "深夜":
 		bad.append("time_name")
 
-	# --- 每日小事：天气 / 时刻 → 种类 ---
-	if HarborLife.daily_kind(Weather.Kind.RAIN, 12.0, 20260701) != "mushroom":
-		bad.append("dk_rain")
-	if HarborLife.daily_kind(Weather.Kind.SNOW, 12.0, 20260701) != "snowprints":
-		bad.append("dk_snow")
-	if HarborLife.daily_kind(Weather.Kind.CLEAR, 22.0, 20260701) != "meteor":
-		bad.append("dk_night")
+	# --- 每日小事：天气 / 时刻 → 候选池里按日期挑一种（v21：不再一种天气只配一种小事） ---
+	var dk_rain := HarborLife.daily_kind(Weather.Kind.RAIN, 12.0, 20260701)
+	if not HarborLife.DAILY_RAIN_POOL.has(dk_rain):
+		bad.append("dk_rain=" + dk_rain)
+	var dk_snow := HarborLife.daily_kind(Weather.Kind.SNOW, 12.0, 20260701)
+	if not HarborLife.DAILY_SNOW_POOL.has(dk_snow):
+		bad.append("dk_snow=" + dk_snow)
+	var dk_night := HarborLife.daily_kind(Weather.Kind.CLEAR, 22.0, 20260701)
+	if not HarborLife.DAILY_NIGHT_POOL.has(dk_night):
+		bad.append("dk_night=" + dk_night)
 	var dk_noon := HarborLife.daily_kind(Weather.Kind.CLEAR, 12.0, 20260701)
-	if not (dk_noon == "kite" or dk_noon == "stranger"):
+	if not HarborLife.DAILY_DAY_POOL.has(dk_noon):
 		bad.append("dk_day=" + dk_noon)
 	if HarborLife.daily_kind(Weather.Kind.CLEAR, 12.0, 20260701) != dk_noon:
 		bad.append("dk_unstable")
+	# 多样性：连续 24 天，同一种天气要能冒出好几种不同的小事（以前雨天永远是蘑菇）
+	var seen_rain := {}
+	var seen_day := {}
+	for dd in 24:
+		seen_rain[HarborLife.daily_kind(Weather.Kind.RAIN, 12.0, 20260701 + dd)] = true
+		seen_day[HarborLife.daily_kind(Weather.Kind.CLEAR, 12.0, 20260701 + dd)] = true
+	if seen_rain.size() < 3:
+		bad.append("dk_rain_variety=%d" % seen_rain.size())
+	if seen_day.size() < 3:
+		bad.append("dk_day_variety=%d" % seen_day.size())
 
 	# --- 每日小事：roll → collect → 第二天重置 ---
 	L.daily = {"day": 0, "kind": "", "got": false, "line": ""}
 	var dl := L.roll_daily(t0, Weather.Kind.RAIN, 12.0)
-	if str(dl.get("kind", "")) != "mushroom" or bool(dl.get("got", true)):
-		bad.append("roll_rain=%s" % str(dl.get("kind", "")))
+	var dk0 := str(dl.get("kind", ""))
+	if not HarborLife.DAILY_RAIN_POOL.has(dk0) or bool(dl.get("got", true)):
+		bad.append("roll_rain=%s" % dk0)
 	var got_c: Dictionary = L.daily_collect()
-	if str(got_c.get("name", "")) != "雨后蘑菇" or int(got_c.get("reward", 0)) != 2:
+	var evr: Dictionary = HarborLife.DAILY_EVENTS.get(dk0, {})
+	if str(got_c.get("name", "")) != str(evr.get("name", "")) \
+			or int(got_c.get("reward", 0)) != int(evr.get("reward", 0)):
 		bad.append("collect=%s" % str(got_c))
 	if not L.daily_collect().is_empty():
 		bad.append("collect_twice")
 	if L.collected_lines.size() != 1:
 		bad.append("collected_lines=%d" % L.collected_lines.size())
-	# 同一天天气变了：种类跟着换，但「已收过」不重置；旧照片也跟着作废
+	# 同一天天气变了：种类跟着换（同一天换到该天气池里的那件），但「已收过」不重置；旧照片作废
 	L.daily["shot"] = "user://daily/old.png"
 	var dl2 := L.roll_daily(t0 + 60, Weather.Kind.SNOW, 12.0)
 	if L.daily.has("shot"):
 		bad.append("shot_not_cleared_on_change")
-	if str(dl2.get("kind", "")) != "snowprints" or not bool(dl2.get("got", false)):
+	if not HarborLife.DAILY_SNOW_POOL.has(str(dl2.get("kind", ""))) \
+			or not bool(dl2.get("got", false)):
 		bad.append("roll_change=%s/%s" % [str(dl2.get("kind", "")), str(dl2.get("got", ""))])
 	# 第二天：又是新的一件，没收过
 	var dl3 := L.roll_daily(t0 + 86400, Weather.Kind.SNOW, 12.0)
-	if str(dl3.get("kind", "")) != "snowprints" or bool(dl3.get("got", true)):
+	if not HarborLife.DAILY_SNOW_POOL.has(str(dl3.get("kind", ""))) \
+			or bool(dl3.get("got", true)):
 		bad.append("roll_next_day")
 
 	# --- 故事线：旧计数不会让故事线自动通关；再攒够才收尾 ---

@@ -39,6 +39,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 APP = "memory-harbor-lan"
+# v16（12-28）：共建港湾「其他成员可在别人住宅上加层」（同格同色住宅放行、格子归属不变）；
+#   年报 3D 城分享页重做（更像城市的 3D 渲染 + 把全年统计写进分享页）。
 # v15（12-26）：看板新增「私人港湾」口径（只要登录使用应用就算一位用户 / 一座私人港湾，POST /visit 上报，
 #   app_users 表）；新增 GET /search?q= —— 按港湾名称 / 成员昵称 / 代号搜城（共建港湾的搜索引擎）；
 #   云备份支持把该账号能进的共建港湾数据一起打包（/acct/backup 只是透传，体积上限 MAX_BODY 4MB）；
@@ -59,7 +61,7 @@ APP = "memory-harbor-lan"
 #      不动格子、不算 accepted）；不存在的 id 只允许署自己的名。
 #   ② 对账：cells 按活笔记一致化（reconcile_cells）、/pull?since=0 明确 full:true、
 #      新增 /state 一次取全量快照（notes + cells + members + points + seq）。
-VERSION = "15"
+VERSION = "16"
 MAX_BODY = 4 * 1024 * 1024      # 一次 push 最多 4MB（几千条心事绰绰有余）
 MAX_CITY = 64
 MAX_NAME = 32
@@ -1863,6 +1865,21 @@ def dashboard_page(cities: list, totals: dict, host: str, feedback=None,
     )
     return body
 
+SHOWCASE_MOOD_NAMES = ["平静", "喜悦", "期待", "忧伤", "愤怒", "孤独", "思念", "中性"]
+SHOWCASE_MOOD_COLORS = ["#a8cfc2", "#f7c96b", "#93c7ec", "#8b9bc0",
+                        "#d98b78", "#aeb3ba", "#c0a3d0", "#e3d5b8"]
+SHOWCASE_WARM = {
+    0: "有些日子没发生什么大事，你安安静静坐了一会儿，这本身就值得记下来。",
+    1: "开心的时候写得快，像手也急着把这份好日子按住不让它溜走。",
+    2: "期待是最轻的一种重量，事情还没来，心里已经先亮了一下。",
+    3: "忧伤的日子不用写得漂亮，你把它放在这里，它就有地方待了。",
+    4: "生气是实在的力气，说明有东西对你很重要。它值得被认真写上几行。",
+    5: "写下的字不会陪你说话，但它们记得你来过，这就不是完全一个人。",
+    6: "想念一个人，是把他从很远的地方轻轻叫回来，在心里坐一会儿。",
+    7: "有些笔记说不清是什么心情，只是那天想写点什么。这也算一种诚实。",
+}
+
+
 def showcase_missing_page() -> str:
     return page_shell("分享链接失效了", '<div class="card empty" style="text-align:center">'
                       "没有找到这份港湾年报分享 —— 链接可能抄漏了，或者服务器已经换过数据。<br>"
@@ -1870,184 +1887,504 @@ def showcase_missing_page() -> str:
 
 
 def showcase_page(d: dict) -> str:
-    """年报 3D 城观赏页：用一张 canvas 把心事房子们画成立体小城，手指拖动就能转着看。
-    不依赖任何外部库（纯 canvas 2.5D 投影 + 画家算法），点开即看。"""
+    """年报 3D 城观赏页（v21）：把一整年的统计 + 一座能转着看的 3D 小城装进一张网页。
+    · 顶上是全年统计：多少篇心事、几种心情颜色、最早 / 最晚几点写下；
+    · 中间是 canvas 画的立体小城：房子有墙 / 窗 / 屋顶、道路、湖水、树，拖动旋转、缩放；
+    · 下面是每种心情颜色多少篇 + 一句暖心的话。纯内联、不引任何外部资源。"""
     notes = d.get("notes") or []
+    paints = d.get("paints") or []
+    water = d.get("water") or []
+    stats = d.get("stats") if isinstance(d.get("stats"), dict) else {}
     cityn = str(d.get("city") or "港湾")
     owner = str(d.get("owner") or "")
     yr = int(d.get("year") or 0)
-    n = len(notes)
-    moods = sorted({int(it.get("m", 7)) for it in notes if isinstance(it, dict)})
-    title = "%s 的 3D 港湾" % (owner if owner else cityn)
-    sub = ("%s · %d 条心事 · %d 种心情颜色 · 拖动旋转观赏" % (
-        ("%s 年报" % yr) if yr else "年报", n, len(moods)))
-    raw_json = json.dumps({"notes": notes, "city": cityn}, ensure_ascii=False).replace("</", "<\\/")
-    body = """
-<div class="showwrap">
-  <div class="showhead"><h1>%s</h1><p>%s</p></div>
-  <div class="showstage"><canvas id="cv"></canvas>
-    <div class="showhint" id="hint">按住拖动旋转 · 双指 / 滚轮缩放</div>
-  </div>
-  <p class="showfoot">这座城由 %d 条心事组成，每一栋是一段被认真写下来的日子。<br>
-  想写下自己的？在「记忆港湾」里登录就能拥有一座私人港湾。</p>
-</div>
-<script>window.__SHOW__ = %s;</script>
+    total = int(stats.get("total") or len(notes))
+    colors_n = int(stats.get("colors") or len({int(it.get("m", 7)) for it in notes
+                                                if isinstance(it, dict)}))
+    e_hm = str(stats.get("earliest_hm") or "")
+    l_hm = str(stats.get("latest_hm") or "")
+    moods_raw = stats.get("moods") if isinstance(stats.get("moods"), list) else []
+    moods = []
+    if moods_raw:
+        for it in moods_raw:
+            if isinstance(it, dict):
+                moods.append((int(it.get("m") or 0) % 8, int(it.get("c") or 0)))
+    else:
+        cnt = {}
+        for it in notes:
+            if isinstance(it, dict):
+                mm = int(it.get("m") or 0) % 8
+                cnt[mm] = cnt.get(mm, 0) + 1
+        moods = sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))
+    title = ("%s 的 %s 年报" % (owner, str(yr))) if yr else ("%s 的 3D 港湾" % (owner or cityn))
+    if owner:
+        head_line = "%s 的 3D 港湾" % owner
+    else:
+        head_line = "%s 的 3D 港湾" % cityn
+    kicker = "记忆港湾 · %s年报" % ((str(yr) + " ") if yr else "")
+    sub_bits = [cityn, "共 %d 篇心事" % total, "%d 种心情颜色" % colors_n]
+    if e_hm and l_hm:
+        sub_bits.append("最早 %s 写下 · 最晚 %s 写下" % (e_hm, l_hm))
+    sub_line = " · ".join(sub_bits)
+
+    mood_cards = []
+    for mm, cc in moods:
+        nm = SHOWCASE_MOOD_NAMES[mm]
+        col = SHOWCASE_MOOD_COLORS[mm]
+        warm = SHOWCASE_WARM.get(mm, "这一年辛苦了。")
+        mood_cards.append(
+            '<div class="mcard" style="border-left-color:%s">'
+            '<div class="mhead"><span class="mdot" style="background:%s"></span>'
+            '<b>%s</b><span class="mcnt">%d 篇</span></div>'
+            '<p class="mwarm">%s</p></div>' % (
+                _e(col), _e(col), _e(nm), cc, _e(warm)))
+    moods_html = "\n".join(mood_cards) if mood_cards else \
+        '<div class="mcard"><p class="mwarm">这一年还没有写下心事。</p></div>'
+
+    raw_notes = []
+    for it in notes:
+        if isinstance(it, dict):
+            raw_notes.append([int(it.get("x", 0)), int(it.get("z", 0)),
+                              int(it.get("m", 7)) % 8, int(it.get("p", 0))])
+    raw_paints = []
+    for it in paints:
+        if isinstance(it, (list, tuple)) and len(it) >= 3:
+            raw_paints.append([int(it[0]), int(it[1]), str(it[2])])
+    raw_water = []
+    for it in water:
+        if isinstance(it, (list, tuple)) and len(it) >= 2:
+            raw_water.append([int(it[0]), int(it[1])])
+    payload = json.dumps({"notes": raw_notes, "paints": raw_paints, "water": raw_water,
+                          "names": SHOWCASE_MOOD_NAMES, "colors": SHOWCASE_MOOD_COLORS},
+                         ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+
+    html = r'''<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>__TITLE__</title>
 <style>
-.showwrap{max-width:900px;margin:0 auto;padding:10px 12px 24px}
-.showhead{text-align:center;margin:8px 0 12px}
-.showhead h1{font-size:22px;margin:0 0 4px;color:#2f3a35}
-.showhead p{margin:0;color:#7a7568;font-size:13px}
-.showstage{position:relative;width:100%%;height:min(72vh,620px);min-height:360px;
-  border-radius:14px;overflow:hidden;background:linear-gradient(#eaf1f4,#f7f2e6);
-  box-shadow:0 12px 34px rgba(52,44,30,.16);touch-action:none}
-#cv{width:100%%;height:100%%;display:block;cursor:grab}
-#cv.drag{cursor:grabbing}
-.showhint{position:absolute;left:0;right:0;bottom:10px;text-align:center;font-size:12px;
-  color:#7a7568;pointer-events:none;background:linear-gradient(transparent,rgba(255,255,255,.55))}
-.showfoot{text-align:center;color:#7a7568;font-size:12.5px;line-height:1.7;margin:14px 0 0}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:linear-gradient(180deg,#eef4f6 0%,#f8f3e7 46%,#f6f0e2 100%);min-height:100vh;
+  color:#2f3a35;font-family:"LXGW WenKai","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:860px;margin:0 auto;padding:18px 14px 34px}
+.kicker{text-align:center;font-size:12px;letter-spacing:2px;color:#8a7f68;margin-bottom:6px}
+h1{text-align:center;font-size:26px;margin:0 0 6px;font-weight:700;color:#2c3832}
+.sub{text-align:center;font-size:13px;color:#7a7568;margin:0 0 14px;line-height:1.6}
+.stage{position:relative;width:100%;height:min(66vh,560px);min-height:340px;border-radius:16px;
+  overflow:hidden;background:linear-gradient(#e6f0f4 0%,#eef3ea 55%,#f4ecd9 100%);
+  box-shadow:0 14px 36px rgba(60,48,28,.18);touch-action:none;cursor:grab}
+.stage.drag{cursor:grabbing}
+#cv{display:block;width:100%;height:100%}
+.hint{position:absolute;left:0;right:0;bottom:8px;text-align:center;font-size:12px;color:#6f6a5c;
+  pointer-events:none;text-shadow:0 1px 0 rgba(255,255,255,.7)}
+.panel{margin-top:18px;background:rgba(255,253,247,.86);border:1px solid #e7dfcd;border-radius:16px;
+  padding:16px 16px 10px;box-shadow:0 8px 22px rgba(70,55,30,.08)}
+.panel h2{font-size:16px;margin:0 0 12px;color:#3a443d;font-weight:700}
+.mgr{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.mcard{border-left:5px solid #a8cfc2;background:#fffdf8;border-radius:10px;padding:10px 12px}
+.mhead{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.mdot{width:14px;height:14px;border-radius:4px;display:inline-block}
+.mhead b{font-size:16px}
+.mcnt{margin-left:auto;font-size:13px;color:#6f6a5c}
+.mwarm{margin:0;font-size:13.5px;line-height:1.7;color:#5d584c}
+.foot{text-align:center;color:#8a8378;font-size:12.5px;line-height:1.8;margin-top:18px}
+.foot b{color:#5f6f64}
+@media (max-width:520px){h1{font-size:22px}.stage{height:56vh;min-height:300px}.wrap{padding:14px 10px 26px}}
 </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="kicker">__KICKER__</div>
+  <h1>__HEAD__</h1>
+  <p class="sub">__SUB__</p>
+  <div class="stage" id="stage">
+    <canvas id="cv"></canvas>
+    <div class="hint" id="hint">按住拖动旋转 · 双指 / 滚轮缩放</div>
+  </div>
+  <section class="panel">
+    <h2>这一年的心情颜色</h2>
+    <div class="mgr">__MOODS__</div>
+  </section>
+  <p class="foot">这座城由 <b>__TOTAL__</b> 条心事组成，每一栋是一段被认真写下来的日子。<br>
+  想写下自己的？在「记忆港湾」里登录，就能拥有一座只属于你的港湾。</p>
+</div>
+<script>window.__SHOW__ = __DATA__;</script>
 <script>
 (function(){
-  var D = (window.__SHOW__ && window.__SHOW__.notes) || [];
-  var cv = document.getElementById("cv"); if (!cv) return;
-  var ctx = cv.getContext("2d"), hint = document.getElementById("hint");
-  var COLORS = ["#a8cfc2","#f7c96b","#93c7ec","#8b9bc0","#d98b78","#aeb3ba","#c0a3d0","#e3d5b8"];
-  var cx = 0, cz = 0, i;
-  if (D.length) {
-    var minx=1e9,maxx=-1e9,minz=1e9,maxz=-1e9;
-    for (i=0;i<D.length;i++){var q=D[i]; if(q.x<minx)minx=q.x; if(q.x>maxx)maxx=q.x; if(q.z<minz)minz=q.z; if(q.z>maxz)maxz=q.z;}
-    cx=(minx+maxx)/2; cz=(minz+maxz)/2;
-    var span=Math.max(maxx-minx, maxz-minz)+6;
-  } else { var span=12; }
-  var worldR = Math.max(span*0.62, 5);
-  var yaw = -0.65, pitch = 0.92, zoom = 1.0, W = 0, H = 0, focal = 700, camR = 0, auto = true, lastAct = 0;
-  function resize(){
-    var r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio||1);
-    W = r.width; H = r.height; cv.width = Math.max(2, Math.round(W*dpr)); cv.height = Math.max(2, Math.round(H*dpr));
-    ctx.setTransform(dpr,0,0,dpr,0,0);
+  var D = window.__SHOW__ || {notes:[], paints:[], water:[]};
+  var notes = D.notes || [], paints = D.paints || [], water = D.water || [];
+  var COLORS = D.colors || ["#a8cfc2","#f7c96b","#93c7ec","#8b9bc0","#d98b78","#aeb3ba","#c0a3d0","#e3d5b8"];
+  var cv = document.getElementById("cv"), stage = document.getElementById("stage");
+  var hint = document.getElementById("hint");
+  var ctx = cv.getContext("2d");
+  var W = 0, H = 0, DPR = 1;
+  // ---------- 城市数据整理 ----------
+  var cells = {};            // "x,z" -> {x,z,m,layers,p}
+  var i, k;
+  var minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
+  function ext(x, z) {
+    if (x < minx) minx = x; if (x > maxx) maxx = x;
+    if (z < minz) minz = z; if (z > maxz) maxz = z;
   }
-  function proj(x,y,z){
-    var sy=Math.sin(yaw), cyv=Math.cos(yaw), sp=Math.sin(pitch), cp=Math.cos(pitch);
-    var xr = x*cyv - z*sy, zr = x*sy + z*cyv;
-    var yr = y*cp - zr*sp, zc = y*sp + zr*cp;
-    var d = zc + camR;
-    var f = focal / Math.max(0.5, d);
-    return [W/2 + xr*f*zoom, H/2 - (yr - worldR*0.10)*f*zoom, d];
+  for (i = 0; i < notes.length; i++) {
+    var q = notes[i];
+    k = q[0] + "," + q[1];
+    if (!cells[k]) { cells[k] = {x: q[0], z: q[1], m: q[2], layers: 1}; }
+    else { cells[k].layers += 1; }
+    ext(q[0], q[1]);
   }
-  function face(pts, color, shade){
-    var a = [], k;
-    for (k=0;k<pts.length;k++){ var p = proj(pts[k][0],pts[k][1],pts[k][2]); a.push(p); }
-    ctx.beginPath(); ctx.moveTo(a[0][0],a[0][1]);
-    for (k=1;k<a.length;k++) ctx.lineTo(a[k][0],a[k][1]);
-    ctx.closePath();
-    ctx.fillStyle = color; ctx.fill();
-    if (shade) { ctx.fillStyle = "rgba(30,26,20,"+shade+")"; ctx.fill(); }
-    ctx.strokeStyle = "rgba(60,50,36,.18)"; ctx.lineWidth = 1; ctx.stroke();
+  for (i = 0; i < paints.length; i++) { ext(paints[i][0], paints[i][1]); }
+  for (i = 0; i < water.length; i++) { ext(water[i][0], water[i][1]); }
+  if (minx > maxx) { minx = -6; maxx = 6; minz = -6; maxz = 6; }
+  var cx = (minx + maxx) / 2, cz = (minz + maxz) / 2;
+  var span = Math.max(maxx - minx, maxz - minz) + 8;
+  var R = Math.max(6, Math.min(15, Math.ceil(span / 2) + 1));
+  var paintMap = {}, waterMap = {};
+  for (i = 0; i < paints.length; i++) { paintMap[paints[i][0] + "," + paints[i][1]] = paints[i][2]; }
+  for (i = 0; i < water.length; i++) { waterMap[water[i][0] + "," + water[i][1]] = 1; }
+  var boxes = [];
+  for (k in cells) {
+    if (!cells.hasOwnProperty(k)) continue;
+    var it = cells[k];
+    boxes.push({x: it.x - cx + 0.5, z: it.z - cz + 0.5, layers: it.layers, m: it.m,
+      h: 0.78 + 0.5 * (it.layers - 1) + seed(it.x, it.z) * 0.14});
   }
-  function tint(hex, k){
-    var r=parseInt(hex.substr(1,2),16), g=parseInt(hex.substr(3,2),16), b=parseInt(hex.substr(5,2),16);
-    function m(v){ return Math.max(0, Math.min(255, Math.round(v*k))); }
-    return "rgb("+m(r)+","+m(g)+","+m(b)+")";
-  }
-  function draw(now){
-    if (!W || !H) resize();
-    camR = worldR * 2.7 / Math.max(0.55, zoom);
-    focal = Math.max(W, H) * 0.95;
-    if (auto && now - lastAct > 2600) yaw += 0.0045;
-    // 底色
-    var g = ctx.createLinearGradient(0,0,0,H);
-    g.addColorStop(0,"#e8f0f3"); g.addColorStop(1,"#f7f1e3");
-    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
-    // 地面格子
-    var R = Math.ceil(worldR) + 2, half = R;
-    var gf = [];
-    for (var gx=-half; gx<half; gx++){
-      for (var gz=-half; gz<half; gz++){
-        var wx = gx + 0.5, wz = gz + 0.5;
-        if (Math.hypot(wx, wz) > R + 0.6) continue;
-        gf.push([gx,gz]);
+  // 树 / 灌木（空地上按坐标哈希决定，和房子、路、水错开）
+  var greens = [];
+  var greenCols = ["#7fae72", "#6f9f64", "#8ebd7e", "#5f8f58"];
+  for (var gx = -R; gx <= R; gx++) {
+    for (var gz = -R; gz <= R; gz++) {
+      if (gx * gx + gz * gz > (R + 0.4) * (R + 0.4)) continue;
+      var kk = gx + "," + gz;
+      if (cells[kk] || paintMap[kk] || waterMap[kk]) continue;
+      var hs = seed(gx * 3 + 1, gz * 5 + 2);
+      if (hs < 0.10) {
+        greens.push({x: gx - cx + 0.5, z: gz - cz + 0.5, kind: 2, h: 0.62 + seed(gx, gz + 9) * 0.42,
+          c: greenCols[(gx * 7 + gz * 11 + 400) % greenCols.length]});
+      } else if (hs < 0.17) {
+        greens.push({x: gx - cx + 0.5 + (seed(gx + 4, gz) - 0.5) * 0.3,
+          z: gz - cz + 0.5 + (seed(gx, gz + 4) - 0.5) * 0.3, kind: 1,
+          h: 0.26 + seed(gx + 2, gz + 2) * 0.12, c: greenCols[(gx + gz + 40) % greenCols.length]});
       }
     }
-    for (var j=0;j<gf.length;j++){
-      var a=gf[j][0], b=gf[j][1];
-      var p0=proj(a,0,b), p1=proj(a+1,0,b), p2=proj(a+1,0,b+1), p3=proj(a,0,b+1);
-      ctx.beginPath(); ctx.moveTo(p0[0],p0[1]); ctx.lineTo(p1[0],p1[1]); ctx.lineTo(p2[0],p2[1]); ctx.lineTo(p3[0],p3[1]); ctx.closePath();
-      ctx.fillStyle = ((a+b)&1) ? "rgba(214,228,214,.55)" : "rgba(226,235,221,.55)"; ctx.fill();
-      ctx.strokeStyle = "rgba(120,135,115,.14)"; ctx.lineWidth = 1; ctx.stroke();
+  }
+  // ---------- 相机 ----------
+  var yaw = -0.62, pitch = 0.92, zoom = 1.0, autoRot = true, lastAct = 0;
+  var focal = 700, camDist = 20;
+  function seed(a, b) {
+    var s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
+    return s - Math.floor(s);
+  }
+  function resize() {
+    var r = stage.getBoundingClientRect();
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(2, r.width); H = Math.max(2, r.height);
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  function tint(hex, f, mixR, mixG, mixB, mixA) {
+    var r = parseInt(hex.substr(1, 2), 16), g = parseInt(hex.substr(3, 2), 16), b = parseInt(hex.substr(5, 2), 16);
+    r *= f; g *= f; b *= f;
+    if (mixA) { r = r * (1 - mixA) + mixR * mixA; g = g * (1 - mixA) + mixG * mixA; b = b * (1 - mixA) + mixB * mixA; }
+    r = Math.max(0, Math.min(255, Math.round(r)));
+    g = Math.max(0, Math.min(255, Math.round(g)));
+    b = Math.max(0, Math.min(255, Math.round(b)));
+    return "rgb(" + r + "," + g + "," + b + ")";
+  }
+  function cam(p) {
+    var cyv = Math.cos(yaw), syv = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    var x1 = p[0] * cyv - p[2] * syv;
+    var z1 = p[0] * syv + p[2] * cyv;
+    var up = p[1] * cp - z1 * sp;
+    var dep = p[1] * sp + z1 * cp + camDist;
+    var zc = Math.max(0.6, dep);
+    var sc = focal * zoom / zc;
+    return [W * 0.5 + x1 * sc, H * 0.54 - (up - 0.2) * sc, dep, sc];
+  }
+  function depthKey(x, z) {
+    var cyv = Math.cos(yaw), syv = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    var z1 = x * syv + z * cyv;
+    return z1 * cp;
+  }
+  function poly(pts, fill, stroke, lw) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (var j = 1; j < pts.length; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1; ctx.stroke(); }
+  }
+  function quad3(a, b, c, d, fill, stroke, lw) {
+    poly([cam(a), cam(b), cam(c), cam(d)], fill, stroke, lw);
+  }
+  // 在墙面（O + U*u + V*v）上画一小块窗
+  function win3(O, U, V, u0, u1, v0, v1, fill) {
+    var a = [O[0]+U[0]*u0+V[0]*v0, O[1]+U[1]*u0+V[1]*v0, O[2]+U[2]*u0+V[2]*v0];
+    var b = [O[0]+U[0]*u1+V[0]*v0, O[1]+U[1]*u1+V[1]*v0, O[2]+U[2]*u1+V[2]*v0];
+    var c = [O[0]+U[0]*u1+V[0]*v1, O[1]+U[1]*u1+V[1]*v1, O[2]+U[2]*u1+V[2]*v1];
+    var d = [O[0]+U[0]*u0+V[0]*v1, O[1]+U[1]*u0+V[1]*v1, O[2]+U[2]*u0+V[1]*v1];
+    quad3(a, b, c, d, fill, null, 0);
+  }
+  function drawHouse(o) {
+    var x0 = o.x - 0.36, x1 = o.x + 0.36, z0 = o.z - 0.36, z1 = o.z + 0.36;
+    var h = o.h, base = COLORS[o.m % 8];
+    // 影子
+    var sh = [cam([x0 - 0.1, 0.005, z0 - 0.12]), cam([x1 + 0.22, 0.005, z0 - 0.08]),
+              cam([x1 + 0.30, 0.005, z1 + 0.18]), cam([x0 - 0.02, 0.005, z1 + 0.14])];
+    poly(sh, "rgba(60,52,38,.16)", null, 0);
+    // 四面墙（前后左右都画、深浅区分朝向）
+    var walls = [
+      {O:[x0,0,z1], U:[0,0,-0.72], V:[0,h,0], f:0.86, sh:0.02},   // 南面（朝 +z）
+      {O:[x1,0,z0], U:[0,0,0.72], V:[0,h,0], f:0.78, sh:0.05},    // 东
+      {O:[x1,0,z1], U:[-0.72,0,0], V:[0,h,0], f:0.72, sh:0.06},   // 北
+      {O:[x0,0,z0], U:[0,0,0.72], V:[0,h,0], f:0.92, sh:0.01}     // 西
+    ];
+    walls.sort(function(A, B){
+      return depthKey((A.O[0] + A.O[0] + A.U[0]) / 2, (A.O[2] + A.O[2] + A.U[2]) / 2) -
+             depthKey((B.O[0] + B.O[0] + B.U[0]) / 2, (B.O[2] + B.O[2] + B.U[2]) / 2);
+    });
+    for (var wi = 0; wi < walls.length; wi++) {
+      var wl = walls[wi];
+      var P0 = wl.O, P1 = [wl.O[0]+wl.U[0], wl.O[1], wl.O[2]+wl.U[2]];
+      var P2 = [P1[0], h, P1[2]], P3 = [P0[0], h, P0[2]];
+      var wcol = tint(base, wl.f, 226, 212, 190, 0.22);
+      quad3(P0, P1, P2, P3, wcol, "rgba(70,58,42,.18)", 1);
+      // 窗：每层 2 扇；最底层中间留门的位置
+      for (var fl = 0; fl < Math.min(o.layers, 6); fl++) {
+        var v0 = (fl + 0.30) / Math.max(1, Math.min(o.layers, 6));
+        var v1 = (fl + 0.72) / Math.max(1, Math.min(o.layers, 6));
+        var uc = [[0.16, 0.40], [0.60, 0.84]];
+        for (var wj = 0; wj < 2; wj++) {
+          var u0 = uc[wj][0], u1 = uc[wj][1];
+          if (fl === 0 && wj === 1 && (wi === 0 || wi === 3)) {
+            // 门（暖色小门）
+            win3(P0, wl.U, wl.V, 0.40, 0.60, 0.0, 0.55, tint("#b9814f", 1.0, 0, 0, 0, 0));
+          } else {
+            win3(P0, wl.U, wl.V, u0, u1, v0, v1, "rgba(255,238,176,.95)");
+          }
+        }
+      }
+      // 楼层线
+      for (var fj = 1; fj < o.layers; fj++) {
+        var vv = fj / o.layers;
+        var la = [P0[0], h * vv, P0[2]], lb = [P1[0], h * vv, P1[2]];
+        var pa = cam(la), pb = cam(lb);
+        ctx.beginPath(); ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]);
+        ctx.strokeStyle = "rgba(60,48,32,.16)"; ctx.lineWidth = 1; ctx.stroke();
+      }
     }
-    // 房子：按深度从远到近画
-    var boxes = [];
-    for (var k=0;k<D.length;k++){
-      var q = D[k], hx = q.x - cx + 0.5, hz = q.z - cz + 0.5;
-      var hgt = 0.9 + ((q.x*7 + q.z*13 + (q.p||0)*5) %% 5) * 0.22 + ((q.m||0)%%3)*0.12;
-      boxes.push({x:hx, z:hz, w:0.66, d:0.66, h:hgt, c:COLORS[(q.m|0)%%8] || COLORS[7], key:0});
-    }
-    for (k=0;k<boxes.length;k++){
-      var bb=boxes[k]; var sy=Math.sin(yaw), cyv=Math.cos(yaw);
-      bb.key = (bb.x*sy + bb.z*cyv) + 0.001*(bb.x*cyv - bb.z*sy);
-    }
-    boxes.sort(function(A,B){ return B.key - A.key; });
-    for (k=0;k<boxes.length;k++){
-      var o=boxes[k], x0=o.x-o.w/2, x1=o.x+o.w/2, z0=o.z-o.d/2, z1=o.z+o.d/2, y1=o.h, c=o.c;
-      // 顶
-      face([[x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]], tint(c,1.12), 0);
-      // 侧墙（都画，靠深度排序视觉可接受；颜色深浅区分朝向）
-      face([[x0,y1,z0],[x1,y1,z0],[x1,0,z0],[x0,0,z0]], tint(c,0.86), 0.04);
-      face([[x0,y1,z1],[x1,y1,z1],[x1,0,z1],[x0,0,z1]], tint(c,0.78), 0.06);
-      face([[x0,y1,z0],[x0,y1,z1],[x0,0,z1],[x0,0,z0]], tint(c,0.70), 0.07);
-      face([[x1,y1,z0],[x1,y1,z1],[x1,0,z1],[x1,0,z0]], tint(c,0.92), 0.03);
+    // 屋顶
+    var roofCol = tint(base, 0.74, 196, 96, 70, 0.42);
+    var ry = h, rh = 0.34 + 0.16 * Math.min(3, o.layers - 1);
+    if (o.layers >= 3) {
+      // 高楼：四坡尖顶
+      var apex = [o.x, ry + rh + 0.12, o.z];
+      var cs = [[x0, ry, z0], [x1, ry, z0], [x1, ry, z1], [x0, ry, z1]];
+      for (var fi = 0; fi < 4; fi++) {
+        var A = cs[fi], B = cs[(fi + 1) % 4];
+        var tri = [cam(A), cam(B), cam(apex)];
+        poly(tri, tint(roofCol, 0.9 + fi * 0.04, 0, 0, 0, 0), "rgba(60,40,30,.22)", 1);
+      }
+    } else {
+      // 人字屋顶：屋脊沿 x 方向
+      var r1 = [x0 - 0.06, ry + rh * 0.55, o.z], r2 = [x1 + 0.06, ry + rh * 0.55, o.z];
+      // 两个坡面
+      quad3([x0 - 0.05, ry, z1 + 0.05], [x1 + 0.05, ry, z1 + 0.05], r2, r1,
+            tint(roofCol, 1.0, 0, 0, 0, 0), "rgba(60,40,30,.22)", 1);
+      quad3([x1 + 0.05, ry, z0 - 0.05], [x0 - 0.05, ry, z0 - 0.05], r1, r2,
+            tint(roofCol, 0.84, 0, 0, 0, 0), "rgba(60,40,30,.22)", 1);
+      // 山墙三角
+      poly([cam([x1 + 0.05, ry, z1 + 0.05]), cam([x1 + 0.05, ry, z0 - 0.05]), cam(r2)],
+           tint(base, 0.80, 226, 212, 190, 0.22), "rgba(60,40,30,.16)", 1);
+      poly([cam([x0 - 0.05, ry, z0 - 0.05]), cam([x0 - 0.05, ry, z1 + 0.05]), cam(r1)],
+           tint(base, 0.88, 226, 212, 190, 0.22), "rgba(60,40,30,.16)", 1);
     }
   }
-  var drag=null, pts={}, pinchD=0;
-  function down(e){
-    cv.setPointerCapture && cv.setPointerCapture(e.pointerId);
-    pts[e.pointerId] = {x:e.clientX, y:e.clientY};
-    var keys = Object.keys(pts);
-    if (keys.length === 1){ drag = {x:e.clientX, y:e.clientY}; cv.classList.add("drag"); }
-    else if (keys.length === 2){ pinchD = dist2(); }
-    auto = false; lastAct = performance.now();
+  function drawTree(o) {
+    var x = o.x, z = o.z;
+    // 影子
+    poly([cam([x - 0.22, 0.004, z - 0.18]), cam([x + 0.24, 0.004, z - 0.14]),
+          cam([x + 0.22, 0.004, z + 0.20]), cam([x - 0.20, 0.004, z + 0.18])],
+         "rgba(50,60,40,.13)", null, 0);
+    if (o.kind === 1) {
+      // 灌木：两三层圆团
+      var bs = [[0.19, 0.15, "#6f9f64"], [0.13, 0.24, "#8ebd7e"], [0.09, 0.31, "#7fae72"]];
+      for (var bi = 0; bi < bs.length; bi++) {
+        var bx = bs[bi][0], by = bs[bi][1];
+        var ring = [];
+        for (var ai = 0; ai < 8; ai++) {
+          var ang = ai * Math.PI / 4;
+          ring.push(cam([x + Math.cos(ang) * bx, by, z + Math.sin(ang) * bx]));
+        }
+        poly(ring, bs[bi][2], "rgba(40,60,35,.20)", 1);
+      }
+      return;
+    }
+    // 树：树干 + 三层锥形树冠
+    var trunk = 0.28;
+    quad3([x - 0.05, 0, z - 0.05], [x + 0.05, 0, z - 0.05], [x + 0.05, trunk, z - 0.05], [x - 0.05, trunk, z - 0.05], "#8a6a4b", null, 0);
+    quad3([x - 0.05, 0, z + 0.05], [x + 0.05, 0, z + 0.05], [x + 0.05, trunk, z + 0.05], [x - 0.05, trunk, z + 0.05], "#7b5c42", null, 0);
+    var h = o.h;
+    var layers = [[0.34, 0.42, 0.44, "#6f9f64"], [0.28, 0.46, 0.60, "#7fae72"], [0.21, 0.46, 0.78, "#8ebd7e"]];
+    for (var li = layers.length - 1; li >= 0; li--) {
+      var lr = layers[li][0], lb = layers[li][1] * h * 1.6 + trunk * 0.55, lt = layers[li][2] * h * 1.6 + trunk * 0.55;
+      var top = cam([x, lb + (lt - lb), z]);
+      var pts = [];
+      for (var ai2 = 0; ai2 < 6; ai2++) {
+        var a2 = ai2 * Math.PI / 3 + yaw * 0.0;
+        pts.push(cam([x + Math.cos(a2) * lr * (0.8 + 0.3 * h), lb, z + Math.sin(a2) * lr * (0.8 + 0.3 * h)]));
+      }
+      for (var si = 0; si < 6; si++) {
+        var pA = pts[si], pB = pts[(si + 1) % 6];
+        poly([pA, pB, top], li % 2 === 0 ? layers[li][3] : tint(layers[li][3], 0.9, 0, 0, 0, 0),
+             "rgba(40,60,35,.16)", 1);
+      }
+    }
   }
-  function dist2(){
+  function render(now) {
+    if (!W || !H) resize();
+    camDist = R * 2.65 / Math.max(0.55, zoom);
+    focal = Math.min(W, H * 1.35) * 1.15;
+    if (autoRot && now - lastAct > 2600) yaw += 0.0035;
+    // 背景
+    var bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, "#e3eef3"); bg.addColorStop(0.52, "#edf2e7"); bg.addColorStop(1, "#f6eedc");
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    // 云（固定，纯装饰）
+    ctx.fillStyle = "rgba(255,255,255,.55)";
+    cloud(W * 0.16, H * 0.13, 1.0); cloud(W * 0.78, H * 0.20, 0.8); cloud(W * 0.52, H * 0.08, 0.65);
+    // 岛屿底座（比格子大一圈的纸色台面）
+    var rr = R + 1.15;
+    quad3([-rr, -0.12, -rr], [rr, -0.12, -rr], [rr, -0.12, rr], [-rr, -0.12, rr], "#e9dfc7", "rgba(150,130,95,.35)", 1);
+    // 地砖 + 水 + 路
+    var tiles = [];
+    for (var gx = -R; gx <= R; gx++) {
+      for (var gz = -R; gz <= R; gz++) {
+        var kk = gx + "," + gz;
+        var distc = Math.sqrt((gx) * (gx) + (gz) * (gz));
+        if (distc > R + 0.4) continue;
+        tiles.push([gx, gz, depthKey(gx, gz)]);
+      }
+    }
+    tiles.sort(function(A, B){ return A[2] - B[2]; });
+    for (var ti = 0; ti < tiles.length; ti++) {
+      var gx2 = tiles[ti][0], gz2 = tiles[ti][1];
+      var wx = gx2 - Math.round(cx) - 0.5, wz = gz2 - 0 + 0.0;
+      // 世界坐标直接用 gx - cx：为与房子 (it.x - cx + 0.5) 对齐，格子中心 = gx - cx + 0.5
+      var x0 = gx2 - cx + 0.0, z0 = gz2 - cz + 0.0;
+      var kk2 = gx2 + "," + gz2;
+      var fill;
+      if (waterMap[kk2]) {
+        fill = ((gx2 + gz2) & 1) ? "#8ec6d6" : "#84bdd0";
+      } else if (paintMap[kk2]) {
+        var pt = paintMap[kk2];
+        fill = pt === "road" ? "#cdc6b8" : (pt === "dirt" ? "#d9c2a1" : "#eadfc5");
+      } else {
+        fill = ((gx2 + gz2) & 1) ? "#e7efd9" : "#dfe9d0";
+      }
+      quad3([x0, 0, z0], [x0 + 1, 0, z0], [x0 + 1, 0, z0 + 1], [x0, 0, z0 + 1],
+            fill, "rgba(120,130,105,.13)", 0.7);
+    }
+    // 水面反光
+    for (var wi2 = 0; wi2 < water.length; wi2++) {
+      var wxx = water[wi2][0] - cx, wzz = water[wi2][1] - cz;
+      var gp = cam([wxx + 0.3, 0.01, wzz + 0.35]);
+      ctx.fillStyle = "rgba(255,255,255,.35)";
+      ctx.fillRect(gp[0], gp[1], Math.max(1, 7 * gp[3] / 40), Math.max(1, 1.6 * gp[3] / 40));
+    }
+    // 所有立体物：房子 + 树，远 → 近
+    var items = [];
+    for (var bi2 = 0; bi2 < boxes.length; bi2++) {
+      var bb = boxes[bi2];
+      items.push({t: 0, o: bb, key: depthKey(bb.x, bb.z)});
+    }
+    for (var gi = 0; gi < greens.length; gi++) {
+      var gg = greens[gi];
+      items.push({t: 1, o: gg, key: depthKey(gg.x, gg.z)});
+    }
+    items.sort(function(A, B){ return B.key - A.key; });
+    for (var ii = 0; ii < items.length; ii++) {
+      if (items[ii].t === 0) drawHouse(items[ii].o); else drawTree(items[ii].o);
+    }
+    // 没写满的日子：提示文字
+    if (!boxes.length && hint) hint.textContent = "这一年还没有房子落成 —— 但每一篇心事都在别处亮着";
+  }
+  function cloud(x, y, s) {
+    ctx.beginPath();
+    ctx.ellipse(x, y, 34 * s, 12 * s, 0, 0, Math.PI * 2);
+    ctx.ellipse(x - 22 * s, y + 3 * s, 20 * s, 9 * s, 0, 0, Math.PI * 2);
+    ctx.ellipse(x + 24 * s, y + 3 * s, 22 * s, 9 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // ---------- 交互：拖动旋转 / 双指缩放 / 滚轮 ----------
+  var pts = {}, drag = null, pinchD = 0, pointers = 0;
+  function pdist() {
     var ks = Object.keys(pts); if (ks.length < 2) return 0;
     var a = pts[ks[0]], b = pts[ks[1]];
-    return Math.hypot(a.x-b.x, a.y-b.y);
+    return Math.hypot(a.x - b.x, a.y - b.y);
   }
-  function move(e){
+  stage.addEventListener("pointerdown", function(e){
+    if (stage.setPointerCapture) { try { stage.setPointerCapture(e.pointerId); } catch (err) {} }
+    pts[e.pointerId] = {x: e.clientX, y: e.clientY};
+    pointers = Object.keys(pts).length;
+    if (pointers === 1) { drag = {x: e.clientX, y: e.clientY}; stage.classList.add("drag"); }
+    else if (pointers === 2) { pinchD = pdist(); }
+    autoRot = false; lastAct = performance.now();
+    e.preventDefault();
+  });
+  stage.addEventListener("pointermove", function(e){
     if (!pts[e.pointerId]) return;
     pts[e.pointerId].x = e.clientX; pts[e.pointerId].y = e.clientY;
-    var keys = Object.keys(pts);
-    if (keys.length === 2){
-      var dd = dist2(); if (pinchD > 0 && dd > 0){ zoom = Math.max(0.55, Math.min(2.4, zoom * (dd / pinchD))); } pinchD = dd;
-      lastAct = performance.now(); e.preventDefault(); return;
+    pointers = Object.keys(pts).length;
+    if (pointers === 2) {
+      var dd = pdist();
+      if (pinchD > 0 && dd > 0) zoom = Math.max(0.55, Math.min(2.4, zoom * dd / pinchD));
+      pinchD = dd; lastAct = performance.now(); e.preventDefault(); return;
     }
-    if (drag){
-      yaw += (e.clientX - drag.x) * 0.008;
-      pitch = Math.max(0.28, Math.min(1.35, pitch + (e.clientY - drag.y) * 0.006));
-      drag.x = e.clientX; drag.y = e.clientY; lastAct = performance.now();
+    if (drag && e.pointerType !== "touch" || drag) {
+      if (drag) {
+        yaw += (e.clientX - drag.x) * 0.0085;
+        pitch = Math.max(0.28, Math.min(1.32, pitch + (e.clientY - drag.y) * 0.0065));
+        drag.x = e.clientX; drag.y = e.clientY; lastAct = performance.now();
+      }
     }
-  }
-  function up(e){
+  });
+  function pUp(e) {
     delete pts[e.pointerId];
-    if (!Object.keys(pts).length){ drag = null; cv.classList.remove("drag"); }
-    auto = true; lastAct = performance.now();
+    pointers = Object.keys(pts).length;
+    if (!pointers) { drag = null; stage.classList.remove("drag"); }
+    autoRot = true; lastAct = performance.now();
   }
-  cv.addEventListener("pointerdown", down);
-  cv.addEventListener("pointermove", move);
-  cv.addEventListener("pointerup", up);
-  cv.addEventListener("pointercancel", up);
-  cv.addEventListener("wheel", function(e){
-    e.preventDefault(); zoom = Math.max(0.55, Math.min(2.4, zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
-    lastAct = performance.now();
-  }, {passive:false});
+  stage.addEventListener("pointerup", pUp);
+  stage.addEventListener("pointercancel", pUp);
+  stage.addEventListener("pointerleave", function(e){ if (pts[e.pointerId]) pUp(e); });
+  stage.addEventListener("wheel", function(e){
+    e.preventDefault();
+    zoom = Math.max(0.55, Math.min(2.4, zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
+    autoRot = false; lastAct = performance.now();
+  }, {passive: false});
   window.addEventListener("resize", function(){ resize(); });
   resize();
-  if (D.length === 0 && hint) hint.textContent = "这座城这一年还很安静，没有落下一栋房子";
-  function loop(t){ draw(t || 0); requestAnimationFrame(loop); }
+  function loop(t) { render(t || performance.now()); requestAnimationFrame(loop); }
   requestAnimationFrame(loop);
 })();
 </script>
-""" % (_e(title), _e(sub), n, raw_json)
-    return body
+</body>
+</html>
+'''
+    html = (html.replace("__TITLE__", _e(title))
+            .replace("__KICKER__", _e(kicker))
+            .replace("__HEAD__", _e(head_line))
+            .replace("__SUB__", _e(sub_line))
+            .replace("__MOODS__", moods_html)
+            .replace("__TOTAL__", str(total))
+            .replace("__DATA__", payload))
+    return html
 
 
 def landing_page(info: dict) -> str:
@@ -2452,20 +2789,58 @@ class HarborHandler(BaseHTTPRequestHandler):
             return self._fail(400, "bad_notes")
         clean = []
         for it in notes_raw[:1200]:
-            if not isinstance(it, dict):
+            # 兼容两种形状：{x,z,m,p} 与 [x,z,m,p]（v21 客户端发的是紧凑数组）
+            if isinstance(it, dict):
+                nx, nz = it.get("x"), it.get("z")
+                nm_, np_ = it.get("m"), it.get("p")
+            elif isinstance(it, (list, tuple)) and len(it) >= 4:
+                nx, nz, nm_, np_ = it[0], it[1], it[2], it[3]
+            else:
                 continue
             clean.append({
-                "x": max(-40, min(40, num(it.get("x"), 0))),
-                "z": max(-40, min(40, num(it.get("z"), 0))),
-                "m": max(0, min(7, num(it.get("m"), 7))),
-                "p": max(0, min(30, num(it.get("p"), 0))),
+                "x": max(-40, min(40, num(nx, 0))),
+                "z": max(-40, min(40, num(nz, 0))),
+                "m": max(0, min(7, num(nm_, 7))),
+                "p": max(0, min(30, num(np_, 0))),
             })
         owner = clean_name(data.get("name"))
         cityn = q(data.get("city"), 40) or DEFAULT_HARBOR_NAME
         yr = num(data.get("year"), 0)
-        payload = json.dumps({"v": 1, "city": cityn, "owner": owner, "year": yr,
-                              "notes": clean}, ensure_ascii=False, separators=(",", ":"))
-        if len(payload.encode("utf-8")) > 200000:
+        # v21：城市快照带上 道路/小径、湖面格 与 全年统计（分享页要连统计一起展示）
+        paints = []
+        raw_p = data.get("paints")
+        if isinstance(raw_p, list):
+            for it in raw_p[:1500]:
+                if isinstance(it, (list, tuple)) and len(it) >= 3:
+                    tp = str(it[2])
+                    if tp in ("road", "walk", "dirt"):
+                        paints.append([max(-40, min(40, num(it[0]))),
+                                       max(-40, min(40, num(it[1]))), tp])
+        water = []
+        raw_w = data.get("water")
+        if isinstance(raw_w, list):
+            for it in raw_w[:1200]:
+                if isinstance(it, (list, tuple)) and len(it) >= 2:
+                    water.append([max(-40, min(40, num(it[0]))),
+                                  max(-40, min(40, num(it[1])))])
+        st_raw = data.get("stats") if isinstance(data.get("stats"), dict) else {}
+        stats = {
+            "total": max(0, min(99999, num(st_raw.get("total"), len(clean)))),
+            "colors": max(0, min(8, num(st_raw.get("colors"), 0))),
+            "earliest_hm": q(st_raw.get("earliest_hm"), 8),
+            "latest_hm": q(st_raw.get("latest_hm"), 8),
+            "moods": [],
+        }
+        raw_m = st_raw.get("moods")
+        if isinstance(raw_m, list):
+            for it in raw_m[:8]:
+                if isinstance(it, dict):
+                    stats["moods"].append({"m": max(0, min(7, num(it.get("m"), 0))),
+                                           "c": max(0, min(99999, num(it.get("c"), 0)))})
+        payload = json.dumps({"v": 2, "city": cityn, "owner": owner, "year": yr,
+                              "notes": clean, "paints": paints, "water": water,
+                              "stats": stats}, ensure_ascii=False, separators=(",", ":"))
+        if len(payload.encode("utf-8")) > 320000:
             return self._fail(413, "too_large")
         sid = "".join(random.choice(CODE_ALPHABET) for _ in range(8)).lower()
         conn = db()
@@ -3509,10 +3884,23 @@ class HarborHandler(BaseHTTPRequestHandler):
                             dup_cells.append((int(d["gx"]), int(d["gz"]), int(d["page"])))
                 owner = cell_owner(conn, cid, note["page"], note["gx"], note["gz"])
                 if owner is not None and owner != note["by"]:
-                    conflicts.append({"gx": note["gx"], "gz": note["gz"],
-                                       "page": note["page"], "by": owner,
-                                       "id": note["id"]})
-                    continue
+                    # v21：共建港湾里其他成员可以在别人的**住宅**上加一层 ——
+                    # 同格已有活笔记、颜色相同、双方都是住宅（home / 空 kind）就放行；
+                    # 格子归属仍留在原房主名下（不抢格），别的冲突照旧。
+                    floor_ok = False
+                    if not note["deleted"] and note["kind"] in ("", "home"):
+                        ex = conn.execute(
+                            'SELECT mood, kind FROM notes WHERE city = ? AND page = ? '
+                            'AND gx = ? AND gz = ? AND deleted = 0 LIMIT 1',
+                            (cid, note["page"], note["gx"], note["gz"])).fetchone()
+                        if ex is not None and int(ex["mood"]) == int(note["mood"]) \
+                                and (str(ex["kind"] or "home") in ("", "home")):
+                            floor_ok = True
+                    if not floor_ok:
+                        conflicts.append({"gx": note["gx"], "gz": note["gz"],
+                                           "page": note["page"], "by": owner,
+                                           "id": note["id"]})
+                        continue
                 old = existing        # 上面作者保护那步已经查过了，直接用
                 if old is not None and note["ts"] < int(old["ts"]):
                     continue          # 旧版本，让已经写下的"最新 ts"留着
